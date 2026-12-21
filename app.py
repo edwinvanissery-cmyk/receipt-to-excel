@@ -211,7 +211,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Vantage Studio branding
-logo_path = os.path.join("assets", "vantage-studio-v-logo.png")
+logo_path = "vantage-studio-v-logo.png"
 
 if os.path.exists(logo_path):
     with open(logo_path, "rb") as logo_file:
