@@ -15,6 +15,7 @@ from google.genai import types
 from supabase import create_client
 from streamlit_cookies_controller import CookieController
 from cryptography.fernet import Fernet, InvalidToken
+from openpyxl.utils import get_column_letter
 
 load_dotenv()
 
@@ -551,10 +552,6 @@ class ReceiptData(BaseModel):
     )
 
 
-
-
-from openpyxl.utils import get_column_letter
-
 def to_excel_bytes(df):
     output = io.BytesIO()
 
@@ -573,6 +570,18 @@ def to_excel_bytes(df):
     return output.getvalue()
 
 
+def get_daily_usage():
+    response = supabase.rpc(
+        "get_daily_usage",
+        {"p_app_id": "receipt"}
+    ).execute()
+
+    result = response.data
+
+    if not result:
+        raise RuntimeError("Supabase did not return a usage result.")
+
+    return result[0] if isinstance(result, list) else result
 
 
 def consume_daily_batch():
@@ -605,7 +614,84 @@ tax-ready Excel spreadsheet in seconds.
 if is_vip:
     st.success("👑 **VIP MODE ACTIVE** — Unlimited batch extractions unlocked")
 else:
-    st.info("⚡ **Free plan:** 2 batches per day · Up to 3 files per batch")
+    try:
+        usage = get_daily_usage()
+        used = int(usage["used"])
+        daily_limit = int(usage["daily_limit"])
+        remaining = max(0, daily_limit - used)
+
+        st.info(
+            f"⚡ **Free plan:** {used}/{daily_limit} batches used today"
+        )
+
+        st.progress(
+            min(used / daily_limit, 1.0),
+            text=f"{remaining} of {daily_limit} daily batches remaining"
+        )
+
+        if remaining == 0:
+            st.warning("You've reached today's batch limit.")
+
+        st.markdown("**⏳ Daily limit resets in**")
+
+        st.components.v1.html("""
+        <div style="
+            color: #f4f1f8;
+            font-family: sans-serif;
+            font-size: 25px;
+            font-weight: 750;
+            letter-spacing: 1px;
+            padding: 2px 0 8px 0;
+        ">
+            <span id="vantage-countdown">Calculating...</span>
+        </div>
+
+        <div style="
+            color: #a39da8;
+            font-family: sans-serif;
+            font-size: 12px;
+        ">
+            Resets at midnight UTC
+        </div>
+
+        <script>
+        function updateCountdown() {
+            const now = new Date();
+
+            const reset = new Date(Date.UTC(
+                now.getUTCFullYear(),
+                now.getUTCMonth(),
+                now.getUTCDate() + 1,
+                0, 0, 0
+            ));
+
+            let seconds = Math.max(
+                0,
+                Math.floor((reset - now) / 1000)
+            );
+
+            const hours = Math.floor(seconds / 3600);
+            seconds %= 3600;
+
+            const minutes = Math.floor(seconds / 60);
+            seconds %= 60;
+
+            document.getElementById("vantage-countdown").textContent =
+                String(hours).padStart(2, "0") + ":" +
+                String(minutes).padStart(2, "0") + ":" +
+                String(seconds).padStart(2, "0");
+        }
+
+        updateCountdown();
+        setInterval(updateCountdown, 1000);
+        </script>
+        """, height=85)
+
+    except Exception:
+        st.warning(
+            "Couldn't load your usage information. "
+            "Please refresh the page."
+        )
 
 
 uploaded_files = st.file_uploader(
