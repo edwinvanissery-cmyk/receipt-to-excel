@@ -3,6 +3,7 @@ import os
 import io
 import time
 import tempfile
+import base64
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -94,6 +95,59 @@ st.markdown("""
         font-size: 0.92rem;
         line-height: 1.6;
         margin-bottom: 23px;
+    }
+
+    @keyframes upgradeGlow {
+        0%, 100% {
+            box-shadow: 0 0 5px rgba(149, 101, 245, 0.25),
+                        0 0 12px rgba(149, 101, 245, 0.12);
+        }
+        50% {
+            box-shadow: 0 0 12px rgba(149, 101, 245, 0.55),
+                        0 0 25px rgba(149, 101, 245, 0.25);
+        }
+    }
+
+    div.st-key-upgrade_entry button {
+        background: linear-gradient(100deg, #7545d6, #9565f5);
+        border: 1px solid #a982ff;
+        color: white;
+        font-weight: 750;
+        animation: upgradeGlow 2.5s ease-in-out infinite;
+        transition: 0.2s ease;
+    }
+
+    div.st-key-upgrade_entry button:hover {
+        background: linear-gradient(100deg, #9565f5, #aa83ff);
+        border-color: #c0a5ff;
+        transform: translateY(-2px);
+        box-shadow: 0 0 18px rgba(149, 101, 245, 0.65);
+    }
+
+    .upgrade-card {
+        background: #1b1a19;
+        border: 1px solid #35312f;
+        border-radius: 14px;
+        padding: 22px;
+        height: 100%;
+    }
+
+    .upgrade-card.pro {
+        border-color: #9565f5;
+        background: linear-gradient(145deg, #211b30, #1b1a19);
+    }
+
+    .upgrade-price {
+        font-size: 2rem;
+        font-weight: 800;
+        color: #f4f1f8;
+        margin: 8px 0 15px;
+    }
+
+    .upgrade-muted {
+        color: #a39da8;
+        font-size: 0.88rem;
+        line-height: 1.6;
     }
 
     [data-testid="stFileUploader"] {
@@ -210,12 +264,10 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Vantage Studio branding
 logo_path = "vantage-studio-v-logo.png"
 
 if os.path.exists(logo_path):
     with open(logo_path, "rb") as logo_file:
-        import base64
         logo_data = base64.b64encode(logo_file.read()).decode()
 
     st.markdown(f"""
@@ -232,10 +284,98 @@ else:
     </div>
     """, unsafe_allow_html=True)
 
-# Global server-side limiter
+
+if st.query_params.get("page") == "upgrade":
+    st.markdown("""
+    <div style="text-align:center; margin-top:15px;">
+        <div style="color:#9565f5;font-weight:750;letter-spacing:1px;">
+            VANTAGE STUDIO
+        </div>
+        <h1 style="font-size:2.2rem;margin-bottom:5px;">
+            Receipt & Invoice → Excel Pro
+        </h1>
+        <p style="color:#a39da8;">
+            Take your expense management further.
+        </p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.divider()
+
+    free_col, pro_col = st.columns(2, gap="medium")
+
+    with free_col:
+        st.markdown("""
+        <div class="upgrade-card">
+            <h3>Free</h3>
+            <div class="upgrade-price">
+                $0 <span style="font-size:14px;font-weight:400;">/ month</span>
+            </div>
+            <p class="upgrade-muted">
+                Everything currently available in Receipt & Invoice → Excel.
+            </p>
+            <hr>
+            <p>✓ Receipt and invoice extraction</p>
+            <p>✓ Up to 10 files per batch</p>
+            <p>✓ Editable spreadsheet results</p>
+            <p>✓ Excel and CSV exports</p>
+            <p>✓ Expense and tax summaries</p>
+            <p>✓ Shared hourly generation limit</p>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with pro_col:
+        st.markdown("""
+        <div class="upgrade-card pro">
+            <div style="color:#b99aff;font-weight:750;font-size:12px;">
+                VANTAGE PRO
+            </div>
+            <h3>Pro</h3>
+            <div class="upgrade-price">
+                $4.99 <span style="font-size:14px;font-weight:400;">/ month</span>
+            </div>
+            <p class="upgrade-muted">
+                Planned additional tools for managing larger expense workflows.
+            </p>
+            <hr>
+            <p>✦ Larger batch processing limits</p>
+            <p>✦ Expanded extraction capacity</p>
+            <p>✦ Advanced expense organization</p>
+            <p>✦ Additional spreadsheet tools</p>
+            <p>✦ Expanded usage limits</p>
+            <div style="margin-top:15px;color:#b99aff;font-size:12px;">
+                Planned features — not available yet.
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("<br>", unsafe_allow_html=True)
+
+    st.info(
+        "Pro subscriptions are not available yet. "
+        "We're preparing the payment system and additional features."
+    )
+
+    if st.button("← Back to Receipt & Invoice → Excel", use_container_width=True):
+        st.query_params.clear()
+        st.rerun()
+
+    st.stop()
+
+
+if st.button(
+    "✦  Explore Receipt & Invoice Pro",
+    key="upgrade_entry",
+    use_container_width=True
+):
+    st.query_params["page"] = "upgrade"
+    st.rerun()
+
+
 @st.cache_resource
 def get_global_limiter():
     return {"count": 0, "reset_time": time.time() + 3600}
+
 
 limiter = get_global_limiter()
 
@@ -249,6 +389,7 @@ with st.sidebar.expander("Admin Access"):
 is_vip = bool(VIP_PASSCODE and vip_code == VIP_PASSCODE)
 MAX_HOURLY_BATCHES = 15
 
+
 class ReceiptData(BaseModel):
     date: str = Field(description="Date on receipt/invoice in YYYY-MM-DD format, or 'Unknown'")
     vendor: str = Field(description="Store, company, or merchant name")
@@ -256,6 +397,7 @@ class ReceiptData(BaseModel):
     tax: float = Field(description="Tax amount as a number (0.0 if none listed)")
     total: float = Field(description="Final total paid as a number")
     notes: str = Field(description="Brief 3-5 word summary of what was bought")
+
 
 def to_excel_bytes(df):
     output = io.BytesIO()
@@ -270,6 +412,7 @@ def to_excel_bytes(df):
 
     return output.getvalue()
 
+
 st.markdown("""
 <div class="app-heading">🧾 Receipt & Invoice → Excel</div>
 <div class="app-description">
@@ -279,6 +422,7 @@ tax-ready Excel spreadsheet in seconds.
 """, unsafe_allow_html=True)
 
 usage_badge = st.empty()
+
 
 def render_usage_badge():
     if is_vip:
@@ -295,6 +439,7 @@ def render_usage_badge():
             usage_badge.warning(
                 f"⏳ **Hourly Limit Reached:** **0 / {MAX_HOURLY_BATCHES}** batches left *(resets in ~{minutes_left} min)*"
             )
+
 
 render_usage_badge()
 
@@ -406,9 +551,10 @@ if uploaded_files:
                         )
                     )
 
-                    client.files.delete(name=gemini_file.name)
-
                     data = response.parsed
+
+                    if data is None:
+                        raise ValueError("Gemini did not return structured receipt data.")
 
                     rows.append({
                         "Date": data.date,
@@ -419,6 +565,8 @@ if uploaded_files:
                         "Notes": data.notes,
                         "Source File": file.name
                     })
+
+                    client.files.delete(name=gemini_file.name)
 
                 except Exception as e:
                     rows.append({
@@ -435,7 +583,7 @@ if uploaded_files:
                     if os.path.exists(tmp_path):
                         os.remove(tmp_path)
 
-            progress.empty()
+            progress.progress(1.0, text="Extraction complete!")
 
             if not is_vip:
                 limiter["count"] += 1
