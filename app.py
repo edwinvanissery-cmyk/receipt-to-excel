@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
 from supabase import create_client
-from streamlit_cookies_manager import EncryptedCookieManager
+from streamlit_cookies_controller import CookieController
 
 load_dotenv()
 
