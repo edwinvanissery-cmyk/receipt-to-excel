@@ -4,16 +4,27 @@ import io
 import time
 import tempfile
 import base64
+import json
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
+from supabase import create_client
+from streamlit_cookies_manager import EncryptedCookieManager
 
 load_dotenv()
-API_KEY = os.getenv("GEMINI_API_KEY")
-VIP_PASSCODE = os.getenv("VIP_PASSCODE")
+
+API_KEY = os.getenv("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+VIP_PASSCODE = os.getenv("VIP_PASSCODE") or st.secrets.get("VIP_PASSCODE")
+
+SUPABASE_URL = st.secrets.get("SUPABASE_URL")
+SUPABASE_KEY = st.secrets.get("SUPABASE_PUBLISHABLE_KEY")
+COOKIE_PASSWORD = st.secrets.get("SUPABASE_COOKIE_PASSWORD")
+
+FREE_DAILY_BATCHES = 2
+FREE_FILES_PER_BATCH = 3
 
 st.set_page_config(
     page_title="Receipt & Invoice → Excel | Vantage Studio",
@@ -193,6 +204,7 @@ st.markdown("""
         color: #ffffff !important;
         opacity: 1 !important;
     }
+
     .stDownloadButton > button:hover {
         background: var(--vantage-purple);
         border-color: var(--vantage-purple);
@@ -271,6 +283,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+
 logo_path = "vantage-studio-v-logo.png"
 
 if os.path.exists(logo_path):
@@ -290,6 +303,53 @@ else:
         <span class="brand-name">VANTAGE STUDIO</span>
     </div>
     """, unsafe_allow_html=True)
+
+
+if not SUPABASE_URL or not SUPABASE_KEY or not COOKIE_PASSWORD:
+    st.error("Supabase configuration is incomplete. Check your Streamlit Secrets.")
+    st.stop()
+
+cookies = EncryptedCookieManager(
+    prefix="vantage_receipt/",
+    password=COOKIE_PASSWORD
+)
+
+if not cookies.ready():
+    st.stop()
+
+try:
+    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+    saved_session = cookies.get("supabase_session")
+    session_data = json.loads(saved_session) if saved_session else None
+
+    if session_data and session_data.get("access_token") and session_data.get("refresh_token"):
+        try:
+            supabase.auth.set_session(
+                session_data["access_token"],
+                session_data["refresh_token"]
+            )
+        except Exception:
+            session_data = None
+
+    current_session = supabase.auth.get_session()
+
+    if not current_session:
+        auth_response = supabase.auth.sign_in_anonymously()
+        current_session = auth_response.session
+
+    if not current_session:
+        raise RuntimeError("Supabase did not return an authenticated session.")
+
+    cookies["supabase_session"] = json.dumps({
+        "access_token": current_session.access_token,
+        "refresh_token": current_session.refresh_token
+    })
+    cookies.save()
+
+except Exception as e:
+    st.error(f"Could not connect to Supabase authentication: {e}")
+    st.stop()
 
 
 if st.query_params.get("page") == "upgrade":
@@ -319,15 +379,14 @@ if st.query_params.get("page") == "upgrade":
                 $0 <span style="font-size:14px;font-weight:400;">/ month</span>
             </div>
             <p class="upgrade-muted">
-                Everything currently available in Receipt & Invoice → Excel.
+                Everything you need for everyday receipt and invoice extraction.
             </p>
             <hr>
-            <p>✓ Receipt and invoice extraction</p>
-            <p>✓ Up to 10 files per batch</p>
+            <p>✓ 2 batches per day</p>
+            <p>✓ Up to 3 files per batch</p>
             <p>✓ Editable spreadsheet results</p>
             <p>✓ Excel and CSV exports</p>
             <p>✓ Expense and tax summaries</p>
-            <p>✓ Shared hourly generation limit</p>
         </div>
         """, unsafe_allow_html=True)
 
@@ -342,14 +401,14 @@ if st.query_params.get("page") == "upgrade":
                 $4.99 <span style="font-size:14px;font-weight:400;">/ month</span>
             </div>
             <p class="upgrade-muted">
-                Planned additional tools for managing larger expense workflows.
+                More capacity for larger expense workflows.
             </p>
             <hr>
-            <p>✦ Larger batch processing limits</p>
+            <p>✦ Up to 30 batches per day</p>
+            <p>✦ Up to 25 files per batch</p>
             <p>✦ Expanded extraction capacity</p>
             <p>✦ Advanced expense organization</p>
             <p>✦ Additional spreadsheet tools</p>
-            <p>✦ Expanded usage limits</p>
             <div style="margin-top:15px;color:#b99aff;font-size:12px;">
                 Planned features — not available yet.
             </div>
@@ -379,22 +438,10 @@ if st.button(
     st.rerun()
 
 
-@st.cache_resource
-def get_global_limiter():
-    return {"count": 0, "reset_time": time.time() + 3600}
-
-
-limiter = get_global_limiter()
-
-if time.time() > limiter["reset_time"]:
-    limiter["count"] = 0
-    limiter["reset_time"] = time.time() + 3600
-
 with st.sidebar.expander("Admin Access"):
     vip_code = st.text_input("Passcode", type="password")
 
 is_vip = bool(VIP_PASSCODE and vip_code == VIP_PASSCODE)
-MAX_HOURLY_BATCHES = 15
 
 
 class ReceiptData(BaseModel):
@@ -420,6 +467,20 @@ def to_excel_bytes(df):
     return output.getvalue()
 
 
+def consume_daily_batch():
+    response = supabase.rpc(
+        "consume_daily_usage",
+        {"p_app_id": "receipt"}
+    ).execute()
+
+    result = response.data
+
+    if not result:
+        raise RuntimeError("Supabase did not return a usage result.")
+
+    return result[0]
+
+
 st.markdown("""
 <div class="app-heading">🧾 Receipt & Invoice → Excel</div>
 <div class="app-description">
@@ -428,27 +489,17 @@ tax-ready Excel spreadsheet in seconds.
 </div>
 """, unsafe_allow_html=True)
 
-usage_badge = st.empty()
 
+if is_vip:
+    st.success("👑 **VIP MODE ACTIVE** — Unlimited batch extractions unlocked")
+else:
+    st.info("⚡ **Free plan:** 2 batches per day · Up to 3 files per batch")
 
-def render_usage_badge():
-    if is_vip:
-        usage_badge.success("👑 **VIP MODE ACTIVE** — Unlimited batch extractions unlocked")
-    else:
-        remaining = max(0, MAX_HOURLY_BATCHES - limiter["count"])
-        minutes_left = max(1, int((limiter["reset_time"] - time.time()) // 60) + 1)
+    if "daily_used" in st.session_state:
+        used = st.session_state["daily_used"]
+        remaining = max(0, FREE_DAILY_BATCHES - used)
+        st.caption(f"{remaining} of {FREE_DAILY_BATCHES} daily batches remaining.")
 
-        if remaining > 0:
-            usage_badge.info(
-                f"⚡ **Free Community Pool:** **{remaining} / {MAX_HOURLY_BATCHES}** batches remaining this hour *(resets in ~{minutes_left} min)*"
-            )
-        else:
-            usage_badge.warning(
-                f"⏳ **Hourly Limit Reached:** **0 / {MAX_HOURLY_BATCHES}** batches left *(resets in ~{minutes_left} min)*"
-            )
-
-
-render_usage_badge()
 
 uploaded_files = st.file_uploader(
     "Drop receipts or invoices (PDF, PNG, JPG)",
@@ -456,172 +507,187 @@ uploaded_files = st.file_uploader(
     accept_multiple_files=True
 )
 
+
 if uploaded_files:
     if not API_KEY:
         st.error("Missing GEMINI_API_KEY! Add it to your .env file or Streamlit Secrets.")
+        st.stop()
 
+    if not is_vip and len(uploaded_files) > FREE_FILES_PER_BATCH:
+        st.warning(
+            f"Free users can upload up to {FREE_FILES_PER_BATCH} files per batch. "
+            "Remove some files or explore Pro for larger batches."
+        )
+        st.stop()
+
+    if "export_fmt" not in st.session_state:
+        st.session_state["export_fmt"] = "Excel (.xlsx)"
+
+    if "extracted_df" in st.session_state:
+        col_gen, col_dl, col_arrow = st.columns([1.6, 1.5, 0.35], gap="small")
     else:
-        if not is_vip and limiter["count"] >= MAX_HOURLY_BATCHES:
-            minutes_left = max(1, int((limiter["reset_time"] - time.time()) // 60) + 1)
-            st.warning(f"Hourly free limit reached ({MAX_HOURLY_BATCHES} batches/hr). Resets in ~{minutes_left} min!")
-            st.stop()
+        col_gen = st.container()
 
-        if "export_fmt" not in st.session_state:
-            st.session_state["export_fmt"] = "Excel (.xlsx)"
+    with col_gen:
+        extract_clicked = st.button(
+            f"⚡ Extract {len(uploaded_files)} File(s)",
+            type="primary",
+            use_container_width=True
+        )
 
-        if "extracted_df" in st.session_state:
-            col_gen, col_dl, col_arrow = st.columns([1.6, 1.5, 0.35], gap="small")
+    if "extracted_df" in st.session_state:
+        df = st.session_state["extracted_df"]
+        fmt = st.session_state["export_fmt"]
+
+        if fmt == "Excel (.xlsx)":
+            file_bytes = to_excel_bytes(df)
+            file_ext = "xlsx"
+            mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         else:
-            col_gen = st.container()
+            file_bytes = df.to_csv(index=False).encode("utf-8")
+            file_ext = "csv"
+            mime_type = "text/csv"
 
-        with col_gen:
-            extract_clicked = st.button(
-                f"⚡ Extract {len(uploaded_files)} File(s)",
+        with col_dl:
+            st.download_button(
+                label=f"📥 Download {fmt.split()[0]}",
+                data=file_bytes,
+                file_name=f"extracted_expenses.{file_ext}",
+                mime=mime_type,
                 type="primary",
                 use_container_width=True
             )
 
-        if "extracted_df" in st.session_state:
-            df = st.session_state["extracted_df"]
-            fmt = st.session_state["export_fmt"]
-
-            if fmt == "Excel (.xlsx)":
-                file_bytes = to_excel_bytes(df)
-                file_ext = "xlsx"
-                mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            else:
-                file_bytes = df.to_csv(index=False).encode("utf-8")
-                file_ext = "csv"
-                mime_type = "text/csv"
-
-            with col_dl:
-                st.download_button(
-                    label=f"📥 Download {fmt.split()[0]}",
-                    data=file_bytes,
-                    file_name=f"extracted_expenses.{file_ext}",
-                    mime=mime_type,
-                    type="primary",
-                    use_container_width=True
+        with col_arrow:
+            with st.popover("▾", use_container_width=True):
+                chosen = st.radio(
+                    "Spreadsheet Format:",
+                    ["Excel (.xlsx)", "CSV (.csv)"],
+                    captions=["Auto-formatted columns", "Universal plain spreadsheet"],
+                    index=0 if fmt == "Excel (.xlsx)" else 1
                 )
 
-            with col_arrow:
-                with st.popover("▾", use_container_width=True):
-                    chosen = st.radio(
-                        "Spreadsheet Format:",
-                        ["Excel (.xlsx)", "CSV (.csv)"],
-                        captions=["Auto-formatted columns", "Universal plain spreadsheet"],
-                        index=0 if fmt == "Excel (.xlsx)" else 1
+                if chosen != fmt:
+                    st.session_state["export_fmt"] = chosen
+                    st.rerun()
+
+    if extract_clicked:
+        if not is_vip:
+            try:
+                usage_result = consume_daily_batch()
+
+                st.session_state["daily_used"] = usage_result["used"]
+
+                if not usage_result["allowed"]:
+                    st.warning(
+                        f"You've used all {FREE_DAILY_BATCHES} free batches for today. "
+                        "Your limit resets at midnight UTC."
                     )
+                    st.stop()
 
-                    if chosen != fmt:
-                        st.session_state["export_fmt"] = chosen
-                        st.rerun()
-
-        if extract_clicked:
-            if len(uploaded_files) > 10 and not is_vip:
-                st.warning("Free tier supports up to 10 files per batch. Please select 10 or fewer files.")
+            except Exception as e:
+                st.error(f"Could not verify your daily usage with Supabase: {e}")
                 st.stop()
 
-            client = genai.Client(api_key=API_KEY)
-            rows = []
-            progress = st.progress(0, text="Starting AI extraction...")
+        client = genai.Client(api_key=API_KEY)
+        rows = []
+        progress = st.progress(0, text="Starting AI extraction...")
 
-            for idx, file in enumerate(uploaded_files):
-                progress.progress(
-                    idx / len(uploaded_files),
-                    text=f"Reading {file.name}..."
-                )
+        for idx, file in enumerate(uploaded_files):
+            progress.progress(
+                idx / len(uploaded_files),
+                text=f"Reading {file.name}..."
+            )
 
-                suffix = os.path.splitext(file.name)[1].lower()
-                mime = "application/pdf" if suffix == ".pdf" else f"image/{suffix.lstrip('.').replace('jpg', 'jpeg')}"
+            suffix = os.path.splitext(file.name)[1].lower()
+            mime = "application/pdf" if suffix == ".pdf" else f"image/{suffix.lstrip('.').replace('jpg', 'jpeg')}"
 
-                with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-                    tmp.write(file.read())
-                    tmp_path = tmp.name
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp.write(file.getvalue())
+                tmp_path = tmp.name
 
-                try:
-                    with open(tmp_path, "rb") as f:
-                        gemini_file = client.files.upload(
-                            file=f,
-                            config={"mime_type": mime}
-                        )
-
-                    response = client.models.generate_content(
-                        model="gemini-3.5-flash-lite",
-                        contents=[
-                            gemini_file,
-                            "Extract the expense details from this receipt or invoice accurately."
-                        ],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=ReceiptData
-                        )
+            try:
+                with open(tmp_path, "rb") as f:
+                    gemini_file = client.files.upload(
+                        file=f,
+                        config={"mime_type": mime}
                     )
 
-                    data = response.parsed
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=[
+                        gemini_file,
+                        "Extract the expense details from this receipt or invoice accurately."
+                    ],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=ReceiptData
+                    )
+                )
 
-                    if data is None:
-                        raise ValueError("Gemini did not return structured receipt data.")
+                data = response.parsed
 
-                    rows.append({
-                        "Date": data.date,
-                        "Vendor": data.vendor,
-                        "Category": data.category,
-                        "Tax ($)": round(data.tax, 2),
-                        "Total ($)": round(data.total, 2),
-                        "Notes": data.notes,
-                        "Source File": file.name
-                    })
+                if data is None:
+                    raise ValueError("Gemini did not return structured receipt data.")
 
+                rows.append({
+                    "Date": data.date,
+                    "Vendor": data.vendor,
+                    "Category": data.category,
+                    "Tax ($)": round(data.tax, 2),
+                    "Total ($)": round(data.total, 2),
+                    "Notes": data.notes,
+                    "Source File": file.name
+                })
+
+                try:
                     client.files.delete(name=gemini_file.name)
+                except Exception:
+                    pass
 
-                except Exception as e:
-                    rows.append({
-                        "Date": "Error",
-                        "Vendor": file.name,
-                        "Category": "Failed",
-                        "Tax ($)": 0.0,
-                        "Total ($)": 0.0,
-                        "Notes": str(e)[:40],
-                        "Source File": file.name
-                    })
+            except Exception as e:
+                rows.append({
+                    "Date": "Error",
+                    "Vendor": file.name,
+                    "Category": "Failed",
+                    "Tax ($)": 0.0,
+                    "Total ($)": 0.0,
+                    "Notes": str(e)[:40],
+                    "Source File": file.name
+                })
 
-                finally:
-                    if os.path.exists(tmp_path):
-                        os.remove(tmp_path)
+            finally:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
 
-            progress.progress(1.0, text="Extraction complete!")
+        progress.progress(1.0, text="Extraction complete!")
 
-            if not is_vip:
-                limiter["count"] += 1
+        st.session_state["extracted_df"] = pd.DataFrame(rows)
+        st.rerun()
 
-            render_usage_badge()
 
-            st.session_state["extracted_df"] = pd.DataFrame(rows)
-            st.rerun()
+if "extracted_df" in st.session_state:
+    df = st.session_state["extracted_df"]
 
-        if "extracted_df" in st.session_state:
-            df = st.session_state["extracted_df"]
+    st.divider()
 
-            st.divider()
+    st.markdown("### Extraction Summary")
 
-            st.markdown("### Extraction Summary")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Receipts Processed", len(df))
+    m2.metric("Total Tax", f"${df['Tax ($)'].sum():,.2f}")
+    m3.metric("Total Expenses", f"${df['Total ($)'].sum():,.2f}")
 
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Receipts Processed", len(df))
-            m2.metric("Total Tax", f"${df['Tax ($)'].sum():,.2f}")
-            m3.metric("Total Expenses", f"${df['Total ($)'].sum():,.2f}")
+    st.markdown("### Extracted Expenses")
 
-            st.markdown("### Extracted Expenses")
+    edited_df = st.data_editor(
+        df,
+        use_container_width=True,
+        hide_index=True
+    )
 
-            edited_df = st.data_editor(
-                df,
-                use_container_width=True,
-                hide_index=True
-            )
+    st.session_state["extracted_df"] = edited_df
 
-            st.session_state["extracted_df"] = edited_df
-
-            st.caption(
-                "💡 Click any cell to edit before downloading. Verify extracted figures before tax filing."
-            )
+    st.caption(
+        "💡 Click any cell to edit before downloading. Verify extracted figures before tax filing."
+    )
