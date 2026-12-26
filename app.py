@@ -5,6 +5,7 @@ import time
 import tempfile
 import base64
 import json
+import hashlib
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -13,6 +14,7 @@ from google import genai
 from google.genai import types
 from supabase import create_client
 from streamlit_cookies_controller import CookieController
+from cryptography.fernet import Fernet, InvalidToken
 
 load_dotenv()
 
@@ -25,6 +27,8 @@ COOKIE_PASSWORD = st.secrets.get("SUPABASE_COOKIE_PASSWORD")
 
 FREE_DAILY_BATCHES = 2
 FREE_FILES_PER_BATCH = 3
+COOKIE_NAME = "vantage_receipt_session"
+COOKIE_MAX_AGE = 60 * 60 * 24 * 30
 
 st.set_page_config(
     page_title="Receipt & Invoice → Excel | Vantage Studio",
@@ -309,28 +313,93 @@ if not SUPABASE_URL or not SUPABASE_KEY or not COOKIE_PASSWORD:
     st.error("Supabase configuration is incomplete. Check your Streamlit Secrets.")
     st.stop()
 
-cookies = EncryptedCookieManager(
-    prefix="vantage_receipt/",
-    password=COOKIE_PASSWORD
-)
 
-if not cookies.ready():
-    st.stop()
+@st.cache_resource
+def get_cookie_cipher(password):
+    key = base64.urlsafe_b64encode(
+        hashlib.sha256(password.encode("utf-8")).digest()
+    )
+    return Fernet(key)
+
+
+cipher = get_cookie_cipher(COOKIE_PASSWORD)
+cookie_controller = CookieController(key="vantage_receipt_cookies")
+
+if "cookie_component_loaded" not in st.session_state:
+    with st.spinner("Preparing your secure session..."):
+        cookie_controller.getAll()
+        time.sleep(1)
+
+    st.session_state["cookie_component_loaded"] = True
+    st.rerun()
+
+
+def save_supabase_session(session):
+    session_data = {
+        "access_token": session.access_token,
+        "refresh_token": session.refresh_token
+    }
+
+    st.session_state["supabase_session_data"] = session_data
+
+    encrypted_data = cipher.encrypt(
+        json.dumps(session_data).encode("utf-8")
+    ).decode("utf-8")
+
+    cookie_controller.set(
+        COOKIE_NAME,
+        encrypted_data,
+        max_age=COOKIE_MAX_AGE,
+        path="/",
+        secure=True,
+        same_site="strict"
+    )
+
+
+def restore_supabase_session():
+    saved_session = st.session_state.get("supabase_session_data")
+
+    if saved_session:
+        return saved_session
+
+    encrypted_cookie = cookie_controller.get(COOKIE_NAME)
+
+    if not encrypted_cookie:
+        return None
+
+    try:
+        decrypted = cipher.decrypt(
+            encrypted_cookie.encode("utf-8")
+        )
+        session_data = json.loads(decrypted.decode("utf-8"))
+
+        if (
+            session_data.get("access_token")
+            and session_data.get("refresh_token")
+        ):
+            return session_data
+
+    except (InvalidToken, ValueError, TypeError, json.JSONDecodeError):
+        cookie_controller.remove(COOKIE_NAME)
+
+    return None
+
 
 try:
     supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-    saved_session = cookies.get("supabase_session")
-    session_data = json.loads(saved_session) if saved_session else None
+    saved_session = restore_supabase_session()
 
-    if session_data and session_data.get("access_token") and session_data.get("refresh_token"):
+    if saved_session:
         try:
             supabase.auth.set_session(
-                session_data["access_token"],
-                session_data["refresh_token"]
+                saved_session["access_token"],
+                saved_session["refresh_token"]
             )
         except Exception:
-            session_data = None
+            st.session_state.pop("supabase_session_data", None)
+            cookie_controller.remove(COOKIE_NAME)
+            saved_session = None
 
     current_session = supabase.auth.get_session()
 
@@ -341,15 +410,32 @@ try:
     if not current_session:
         raise RuntimeError("Supabase did not return an authenticated session.")
 
-    cookies["supabase_session"] = json.dumps({
-        "access_token": current_session.access_token,
-        "refresh_token": current_session.refresh_token
-    })
-    cookies.save()
+    if (
+        not saved_session
+        or saved_session.get("access_token") != current_session.access_token
+        or saved_session.get("refresh_token") != current_session.refresh_token
+    ):
+        save_supabase_session(current_session)
 
-except Exception as e:
-    st.error(f"Could not connect to Supabase authentication: {e}")
+except Exception:
+    st.error(
+        "Could not connect to Supabase authentication. "
+        "Check your Supabase settings and try refreshing the page."
+    )
     st.stop()
+
+
+def persist_current_session():
+    current = supabase.auth.get_session()
+
+    if current:
+        current_data = {
+            "access_token": current.access_token,
+            "refresh_token": current.refresh_token
+        }
+
+        if current_data != st.session_state.get("supabase_session_data"):
+            save_supabase_session(current)
 
 
 if st.query_params.get("page") == "upgrade":
@@ -445,12 +531,24 @@ is_vip = bool(VIP_PASSCODE and vip_code == VIP_PASSCODE)
 
 
 class ReceiptData(BaseModel):
-    date: str = Field(description="Date on receipt/invoice in YYYY-MM-DD format, or 'Unknown'")
-    vendor: str = Field(description="Store, company, or merchant name")
-    category: str = Field(description="Business expense category: Meals, Travel, Office Supplies, Software, Utilities, Equipment, or Other")
-    tax: float = Field(description="Tax amount as a number (0.0 if none listed)")
-    total: float = Field(description="Final total paid as a number")
-    notes: str = Field(description="Brief 3-5 word summary of what was bought")
+    date: str = Field(
+        description="Date on receipt/invoice in YYYY-MM-DD format, or 'Unknown'"
+    )
+    vendor: str = Field(
+        description="Store, company, or merchant name"
+    )
+    category: str = Field(
+        description="Business expense category: Meals, Travel, Office Supplies, Software, Utilities, Equipment, or Other"
+    )
+    tax: float = Field(
+        description="Tax amount as a number (0.0 if none listed)"
+    )
+    total: float = Field(
+        description="Final total paid as a number"
+    )
+    notes: str = Field(
+        description="Brief 3-5 word summary of what was bought"
+    )
 
 
 def to_excel_bytes(df):
@@ -462,7 +560,7 @@ def to_excel_bytes(df):
 
         for col in worksheet.columns:
             max_len = max(len(str(cell.value or "")) for cell in col) + 4
-            worksheet.column_dimensions[col[0].column_letter].width = min(max_len, 40)
+            worksheet.column_dimensions[col[0].column].width = min(max_len, 40)
 
     return output.getvalue()
 
@@ -478,7 +576,11 @@ def consume_daily_batch():
     if not result:
         raise RuntimeError("Supabase did not return a usage result.")
 
-    return result[0]
+    usage = result[0] if isinstance(result, list) else result
+
+    persist_current_session()
+
+    return usage
 
 
 st.markdown("""
@@ -494,11 +596,6 @@ if is_vip:
     st.success("👑 **VIP MODE ACTIVE** — Unlimited batch extractions unlocked")
 else:
     st.info("⚡ **Free plan:** 2 batches per day · Up to 3 files per batch")
-
-    if "daily_used" in st.session_state:
-        used = st.session_state["daily_used"]
-        remaining = max(0, FREE_DAILY_BATCHES - used)
-        st.caption(f"{remaining} of {FREE_DAILY_BATCHES} daily batches remaining.")
 
 
 uploaded_files = st.file_uploader(
@@ -563,7 +660,10 @@ if uploaded_files:
                 chosen = st.radio(
                     "Spreadsheet Format:",
                     ["Excel (.xlsx)", "CSV (.csv)"],
-                    captions=["Auto-formatted columns", "Universal plain spreadsheet"],
+                    captions=[
+                        "Auto-formatted columns",
+                        "Universal plain spreadsheet"
+                    ],
                     index=0 if fmt == "Excel (.xlsx)" else 1
                 )
 
@@ -576,8 +676,6 @@ if uploaded_files:
             try:
                 usage_result = consume_daily_batch()
 
-                st.session_state["daily_used"] = usage_result["used"]
-
                 if not usage_result["allowed"]:
                     st.warning(
                         f"You've used all {FREE_DAILY_BATCHES} free batches for today. "
@@ -585,8 +683,11 @@ if uploaded_files:
                     )
                     st.stop()
 
-            except Exception as e:
-                st.error(f"Could not verify your daily usage with Supabase: {e}")
+            except Exception:
+                st.error(
+                    "Could not verify your daily usage with Supabase. "
+                    "Please try again in a moment."
+                )
                 st.stop()
 
         client = genai.Client(api_key=API_KEY)
@@ -600,7 +701,13 @@ if uploaded_files:
             )
 
             suffix = os.path.splitext(file.name)[1].lower()
-            mime = "application/pdf" if suffix == ".pdf" else f"image/{suffix.lstrip('.').replace('jpg', 'jpeg')}"
+            mime = (
+                "application/pdf"
+                if suffix == ".pdf"
+                else f"image/{suffix.lstrip('.').replace('jpg', 'jpeg')}"
+            )
+
+            gemini_file = None
 
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
                 tmp.write(file.getvalue())
@@ -628,7 +735,9 @@ if uploaded_files:
                 data = response.parsed
 
                 if data is None:
-                    raise ValueError("Gemini did not return structured receipt data.")
+                    raise ValueError(
+                        "Gemini did not return structured receipt data."
+                    )
 
                 rows.append({
                     "Date": data.date,
@@ -639,11 +748,6 @@ if uploaded_files:
                     "Notes": data.notes,
                     "Source File": file.name
                 })
-
-                try:
-                    client.files.delete(name=gemini_file.name)
-                except Exception:
-                    pass
 
             except Exception as e:
                 rows.append({
@@ -657,6 +761,12 @@ if uploaded_files:
                 })
 
             finally:
+                if gemini_file is not None:
+                    try:
+                        client.files.delete(name=gemini_file.name)
+                    except Exception:
+                        pass
+
                 if os.path.exists(tmp_path):
                     os.remove(tmp_path)
 
