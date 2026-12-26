@@ -6,3 +6,4 @@ openpyxl
 pydantic
 supabase
 streamlit-cookies-controller
+cryptography
