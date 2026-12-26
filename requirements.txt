@@ -5,3 +5,4 @@ pandas
 openpyxl
 pydantic
 supabase
+streamlit-cookies-manager
