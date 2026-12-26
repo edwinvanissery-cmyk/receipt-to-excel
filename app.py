@@ -186,6 +186,13 @@ st.markdown("""
     }
 
     .stButton > button:hover,
+    .stButton > button p,
+    .stDownloadButton > button p,
+    .stButton > button span,
+    .stDownloadButton > button span {
+        color: #ffffff !important;
+        opacity: 1 !important;
+    }
     .stDownloadButton > button:hover {
         background: var(--vantage-purple);
         border-color: var(--vantage-purple);
