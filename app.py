@@ -551,6 +551,10 @@ class ReceiptData(BaseModel):
     )
 
 
+
+
+from openpyxl.utils import get_column_letter
+
 def to_excel_bytes(df):
     output = io.BytesIO()
 
@@ -558,11 +562,17 @@ def to_excel_bytes(df):
         df.to_excel(writer, index=False, sheet_name="Expenses")
         worksheet = writer.sheets["Expenses"]
 
-        for col in worksheet.columns:
-            max_len = max(len(str(cell.value or "")) for cell in col) + 4
-            worksheet.column_dimensions[col[0].column].width = min(max_len, 40)
+        for col_idx, col in enumerate(worksheet.columns, start=1):
+            max_len = max(
+                len(str(cell.value or "")) for cell in col
+            ) + 4
+
+            column_letter = get_column_letter(col_idx)
+            worksheet.column_dimensions[column_letter].width = min(max_len, 40)
 
     return output.getvalue()
+
+
 
 
 def consume_daily_batch():
