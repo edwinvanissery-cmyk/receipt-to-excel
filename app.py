@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
 from supabase import create_client
+from supabase.client import ClientOptions
 from streamlit_cookies_controller import CookieController
 from cryptography.fernet import Fernet, InvalidToken
 from openpyxl.utils import get_column_letter
@@ -29,7 +30,7 @@ COOKIE_PASSWORD = st.secrets.get("SUPABASE_COOKIE_PASSWORD")
 
 FREE_DAILY_BATCHES = 2
 FREE_FILES_PER_BATCH = 3
-COOKIE_NAME = "vantage_receipt_session"
+COOKIE_NAME = "vantage_receipt_session_v2"
 COOKIE_MAX_AGE = 60 * 60 * 24 * 30
 
 st.set_page_config(
@@ -317,7 +318,7 @@ if not SUPABASE_URL or not SUPABASE_KEY or not COOKIE_PASSWORD:
 
 
 APP_URL = "https://receipt-to-excel.streamlit.app/"
-COOKIE_NAME = "vantage_receipt_session"
+COOKIE_NAME = "vantage_receipt_session_v2"
 COOKIE_MAX_AGE = 60 * 60 * 24 * 30
 
 
@@ -406,7 +407,8 @@ try:
     if "supabase_client" not in st.session_state:
         st.session_state["supabase_client"] = create_client(
             SUPABASE_URL,
-            SUPABASE_KEY
+            SUPABASE_KEY,
+            options=ClientOptions(auto_refresh_token=False)
         )
 
     supabase = st.session_state["supabase_client"]
