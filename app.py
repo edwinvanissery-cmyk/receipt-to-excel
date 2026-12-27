@@ -1,3 +1,4 @@
+
 import os
 import io
 import time
@@ -399,6 +400,8 @@ def persist_current_session():
             save_supabase_session(current)
 
 
+stage = "Creating Supabase client"
+
 try:
     if "supabase_client" not in st.session_state:
         st.session_state["supabase_client"] = create_client(
@@ -408,42 +411,45 @@ try:
 
     supabase = st.session_state["supabase_client"]
 
+    stage = "Restoring browser session"
     saved_session = restore_supabase_session()
 
-    if saved_session and not supabase.auth.get_session():
-        supabase.auth.set_session(
-            saved_session["access_token"],
-            saved_session["refresh_token"]
-        )
+    if saved_session:
+        stage = "Checking existing Supabase session"
+        existing_session = supabase.auth.get_session()
 
+        if not existing_session:
+            stage = "Restoring saved Supabase session"
+            supabase.auth.set_session(
+                saved_session["access_token"],
+                saved_session["refresh_token"]
+            )
+
+    stage = "Reading OAuth callback"
     auth_code = st.query_params.get("code")
 
     if auth_code:
-        try:
-            auth_response = supabase.auth.exchange_code_for_session(
-                {"auth_code": auth_code}
-            )
+        stage = "Exchanging OAuth authorization code"
+        auth_response = supabase.auth.exchange_code_for_session(
+            {"auth_code": auth_code}
+        )
 
-            if auth_response.session:
-                save_supabase_session(auth_response.session)
-                st.query_params.clear()
-                st.rerun()
+        if auth_response.session:
+            stage = "Saving OAuth session"
+            save_supabase_session(auth_response.session)
+            st.query_params.clear()
+            st.rerun()
 
-        except Exception as e:
-            st.error(
-                f"Supabase initialization failed: {type(e).__name__}: {str(e)[:500]}"
-            )
-            st.stop()
+    stage = "Checking current session"
     current_session = supabase.auth.get_session()
 
     if current_session:
+        stage = "Saving current session"
         persist_current_session()
 
-except Exception:
-    st.error(
-        "Could not connect to Supabase authentication. "
-        "Check your Supabase settings and try refreshing the page."
-    )
+except Exception as e:
+    st.error(f"Authentication failed during: {stage}")
+    st.code(f"{type(e).__name__}: {str(e)[:500]}")
     st.stop()
 
 
