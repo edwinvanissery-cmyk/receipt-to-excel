@@ -429,13 +429,11 @@ try:
                 st.query_params.clear()
                 st.rerun()
 
-        except Exception:
+        except Exception as e:
             st.error(
-                "The sign-in link could not be completed. "
-                "Please return to this page and try signing in again."
+                f"Supabase initialization failed: {type(e).__name__}: {str(e)[:500]}"
             )
             st.stop()
-
     current_session = supabase.auth.get_session()
 
     if current_session:
