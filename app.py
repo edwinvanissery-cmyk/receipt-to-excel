@@ -1,4 +1,3 @@
-
 import os
 import io
 import time
@@ -6,6 +5,7 @@ import tempfile
 import base64
 import json
 import hashlib
+import html
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -315,6 +315,11 @@ if not SUPABASE_URL or not SUPABASE_KEY or not COOKIE_PASSWORD:
     st.stop()
 
 
+APP_URL = "https://receipt-to-excel.streamlit.app/"
+COOKIE_NAME = "vantage_receipt_session"
+COOKIE_MAX_AGE = 60 * 60 * 24 * 30
+
+
 @st.cache_resource
 def get_cookie_cipher(password):
     key = base64.urlsafe_b64encode(
@@ -353,7 +358,7 @@ def save_supabase_session(session):
         max_age=COOKIE_MAX_AGE,
         path="/",
         secure=True,
-        same_site="strict"
+        same_site="lax"
     )
 
 
@@ -369,61 +374,16 @@ def restore_supabase_session():
         return None
 
     try:
-        decrypted = cipher.decrypt(
-            encrypted_cookie.encode("utf-8")
-        )
+        decrypted = cipher.decrypt(encrypted_cookie.encode("utf-8"))
         session_data = json.loads(decrypted.decode("utf-8"))
 
-        if (
-            session_data.get("access_token")
-            and session_data.get("refresh_token")
-        ):
+        if session_data.get("access_token") and session_data.get("refresh_token"):
             return session_data
 
     except (InvalidToken, ValueError, TypeError, json.JSONDecodeError):
         cookie_controller.remove(COOKIE_NAME)
 
     return None
-
-
-try:
-    supabase = create_client(SUPABASE_URL, SUPABASE_KEY)
-
-    saved_session = restore_supabase_session()
-
-    if saved_session:
-        try:
-            supabase.auth.set_session(
-                saved_session["access_token"],
-                saved_session["refresh_token"]
-            )
-        except Exception:
-            st.session_state.pop("supabase_session_data", None)
-            cookie_controller.remove(COOKIE_NAME)
-            saved_session = None
-
-    current_session = supabase.auth.get_session()
-
-    if not current_session:
-        auth_response = supabase.auth.sign_in_anonymously()
-        current_session = auth_response.session
-
-    if not current_session:
-        raise RuntimeError("Supabase did not return an authenticated session.")
-
-    if (
-        not saved_session
-        or saved_session.get("access_token") != current_session.access_token
-        or saved_session.get("refresh_token") != current_session.refresh_token
-    ):
-        save_supabase_session(current_session)
-
-except Exception:
-    st.error(
-        "Could not connect to Supabase authentication. "
-        "Check your Supabase settings and try refreshing the page."
-    )
-    st.stop()
 
 
 def persist_current_session():
@@ -437,6 +397,169 @@ def persist_current_session():
 
         if current_data != st.session_state.get("supabase_session_data"):
             save_supabase_session(current)
+
+
+try:
+    if "supabase_client" not in st.session_state:
+        st.session_state["supabase_client"] = create_client(
+            SUPABASE_URL,
+            SUPABASE_KEY
+        )
+
+    supabase = st.session_state["supabase_client"]
+
+    saved_session = restore_supabase_session()
+
+    if saved_session and not supabase.auth.get_session():
+        supabase.auth.set_session(
+            saved_session["access_token"],
+            saved_session["refresh_token"]
+        )
+
+    auth_code = st.query_params.get("code")
+
+    if auth_code:
+        try:
+            auth_response = supabase.auth.exchange_code_for_session(
+                {"auth_code": auth_code}
+            )
+
+            if auth_response.session:
+                save_supabase_session(auth_response.session)
+                st.query_params.clear()
+                st.rerun()
+
+        except Exception:
+            st.error(
+                "The sign-in link could not be completed. "
+                "Please return to this page and try signing in again."
+            )
+            st.stop()
+
+    current_session = supabase.auth.get_session()
+
+    if current_session:
+        persist_current_session()
+
+except Exception:
+    st.error(
+        "Could not connect to Supabase authentication. "
+        "Check your Supabase settings and try refreshing the page."
+    )
+    st.stop()
+
+
+is_authenticated = bool(supabase.auth.get_session())
+
+if not is_authenticated:
+    st.markdown(
+        """
+        <div style="text-align:center;margin:35px 0 22px;">
+            <div style="font-size:13px;font-weight:750;letter-spacing:1.5px;color:#9565f5;">
+                VANTAGE STUDIO
+            </div>
+            <h1 style="margin:10px 0 6px;">Sign in when you're ready</h1>
+            <p style="color:#a39da8;">
+                Sign in to use Receipt &amp; Invoice → Excel and keep your daily usage saved.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    if st.button("Continue with Google", type="primary", use_container_width=True):
+        try:
+            response = supabase.auth.sign_in_with_oauth(
+                {
+                    "provider": "google",
+                    "options": {
+                        "redirect_to": APP_URL
+                    }
+                }
+            )
+
+            oauth_url = getattr(response, "url", None)
+
+            if not oauth_url and getattr(response, "data", None):
+                oauth_url = getattr(response.data, "url", None)
+
+            if not oauth_url:
+                raise RuntimeError("Supabase did not return a Google sign-in URL.")
+
+            st.markdown(
+                f'<a href="{html.escape(oauth_url, quote=True)}" target="_top" '
+                'style="display:block;text-align:center;padding:12px 16px;'
+                'background:#7545d6;color:white;border-radius:9px;'
+                'font-weight:700;text-decoration:none;">Continue to Google</a>',
+                unsafe_allow_html=True
+            )
+            st.caption("Select the button above to finish signing in with Google.")
+
+        except Exception:
+            st.error("Couldn't start Google sign-in. Please try again.")
+
+    st.divider()
+    st.markdown("#### Or sign in with email")
+
+    with st.form("email_sign_in_form"):
+        email_address = st.text_input(
+            "Email address",
+            placeholder="you@example.com"
+        )
+        email_submitted = st.form_submit_button(
+            "Send sign-in link",
+            use_container_width=True
+        )
+
+    if email_submitted:
+        if not email_address or "@" not in email_address:
+            st.warning("Enter a valid email address.")
+        else:
+            try:
+                supabase.auth.sign_in_with_otp(
+                    {
+                        "email": email_address.strip(),
+                        "options": {
+                            "email_redirect_to": APP_URL
+                        }
+                    }
+                )
+                st.success(
+                    "If email sign-in is available, a sign-in link will be sent. "
+                    "Open it in this same browser to finish signing in."
+                )
+            except Exception:
+                st.error(
+                    "Couldn't send the sign-in email. "
+                    "Please check the address and try again."
+                )
+
+    st.caption(
+        "You can upload files first. Sign in is required when you start an extraction."
+    )
+
+
+if is_authenticated:
+    with st.sidebar:
+        current_user = supabase.auth.get_user()
+        user_email = None
+
+        if current_user and current_user.user:
+            user_email = current_user.user.email
+
+        if user_email:
+            st.caption(f"Signed in as {user_email}")
+
+        if st.button("Sign out", use_container_width=True):
+            try:
+                supabase.auth.sign_out()
+            except Exception:
+                pass
+
+            st.session_state.pop("supabase_session_data", None)
+            st.session_state.pop("supabase_client", None)
+            cookie_controller.remove(COOKIE_NAME)
+            st.rerun()
 
 
 if st.query_params.get("page") == "upgrade":
@@ -613,7 +736,7 @@ tax-ready Excel spreadsheet in seconds.
 
 if is_vip:
     st.success("👑 **VIP MODE ACTIVE** — Unlimited batch extractions unlocked")
-else:
+elif is_authenticated:
     try:
         usage = get_daily_usage()
         used = int(usage["used"])
@@ -692,6 +815,8 @@ else:
             "Couldn't load your usage information. "
             "Please refresh the page."
         )
+else:
+    st.info("Sign in when you're ready to extract. Your daily usage will be saved to your account.")
 
 
 uploaded_files = st.file_uploader(
@@ -768,6 +893,10 @@ if uploaded_files:
                     st.rerun()
 
     if extract_clicked:
+        if not is_authenticated and not is_vip:
+            st.warning("Please sign in with Google or email before starting an extraction.")
+            st.stop()
+
         if not is_vip:
             try:
                 usage_result = consume_daily_batch()
