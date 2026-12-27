@@ -334,6 +334,12 @@ class EncryptedCookieStorage(SyncSupportedStorage):
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
         return f"{COOKIE_PREFIX}{digest}"
 
+    def safely_remove_cookie(self, name):
+        try:
+            self.controller.remove(name)
+        except KeyError:
+            pass
+
     def get_item(self, key):
         if key in self.memory:
             return self.memory[key]
@@ -361,7 +367,7 @@ class EncryptedCookieStorage(SyncSupportedStorage):
             zlib.error,
             UnicodeDecodeError
         ):
-            self.controller.remove(self.cookie_name(key))
+            self.safely_remove_cookie(self.cookie_name(key))
             return None
 
     def set_item(self, key, value):
@@ -382,7 +388,7 @@ class EncryptedCookieStorage(SyncSupportedStorage):
 
     def remove_item(self, key):
         self.memory.pop(key, None)
-        self.controller.remove(self.cookie_name(key))
+        self.safely_remove_cookie(self.cookie_name(key))
 
 
 stage = "Creating Supabase client"
