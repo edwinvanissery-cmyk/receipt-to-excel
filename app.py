@@ -338,7 +338,10 @@ class EncryptedCookieStorage(SyncSupportedStorage):
         if key in self.memory:
             return self.memory[key]
 
-        stored_value = self.controller.get(self.cookie_name(key))
+        try:
+            stored_value = self.controller.get(self.cookie_name(key))
+        except KeyError:
+            return None
 
         if not stored_value:
             return None
@@ -351,7 +354,13 @@ class EncryptedCookieStorage(SyncSupportedStorage):
             self.memory[key] = value
             return value
 
-        except (InvalidToken, ValueError, TypeError, zlib.error, UnicodeDecodeError):
+        except (
+            InvalidToken,
+            ValueError,
+            TypeError,
+            zlib.error,
+            UnicodeDecodeError
+        ):
             self.controller.remove(self.cookie_name(key))
             return None
 
