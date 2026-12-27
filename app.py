@@ -1,4 +1,3 @@
-
 import os
 import io
 import time
@@ -33,8 +32,7 @@ COOKIE_PASSWORD = st.secrets.get("SUPABASE_COOKIE_PASSWORD")
 FREE_DAILY_BATCHES = 2
 FREE_FILES_PER_BATCH = 3
 COOKIE_MAX_AGE = 60 * 60 * 24 * 30
-COOKIE_PREFIX = "vantage_receipt_auth_"
-
+COOKIE_PREFIX = "vantage_receipt_auth_v2_"
 APP_URL = "https://receipt-to-excel.streamlit.app/"
 
 st.set_page_config(
@@ -61,12 +59,9 @@ st.markdown("""
         color: var(--vantage-text);
     }
 
-    [data-testid="stHeader"] {
-        background: transparent;
-    }
-
+    [data-testid="stHeader"],
     [data-testid="stAppViewContainer"] {
-        background: var(--vantage-bg);
+        background: transparent;
     }
 
     .block-container {
@@ -179,24 +174,21 @@ st.markdown("""
     }
 
     .stButton > button,
-    .stDownloadButton > button {
+    .stDownloadButton > button,
+    [data-testid="stLinkButton"] a,
+    .oauth-link {
         background: var(--vantage-purple-dark);
-        color: white;
-        border: 1px solid var(--vantage-purple-dark);
-    }
-
-    [data-testid="stLinkButton"] a {
-        background: var(--vantage-purple-dark);
-        color: white;
+        color: white !important;
         border: 1px solid var(--vantage-purple-dark);
     }
 
     .stButton > button:hover,
     .stDownloadButton > button:hover,
-    [data-testid="stLinkButton"] a:hover {
+    [data-testid="stLinkButton"] a:hover,
+    .oauth-link:hover {
         background: var(--vantage-purple);
         border-color: var(--vantage-purple);
-        color: white;
+        color: white !important;
     }
 
     .stButton > button p,
@@ -204,6 +196,18 @@ st.markdown("""
     .stDownloadButton > button p,
     .stDownloadButton > button span {
         color: white !important;
+    }
+
+    .oauth-link {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 12px 16px;
+        text-align: center;
+        border-radius: 9px;
+        font-weight: 700;
+        text-decoration: none;
+        margin-top: 10px;
     }
 
     [data-testid="stMetric"] {
@@ -308,20 +312,12 @@ def get_cookie_cipher(password):
 
 cipher = get_cookie_cipher(COOKIE_PASSWORD)
 
-if "cookie_controller" not in st.session_state:
-    st.session_state["cookie_controller"] = CookieController(
-        key="vantage_receipt_cookies"
+if "cookie_controller_v2" not in st.session_state:
+    st.session_state["cookie_controller_v2"] = CookieController(
+        key="vantage_receipt_cookies_v2"
     )
 
-cookie_controller = st.session_state["cookie_controller"]
-
-if "cookie_component_loaded" not in st.session_state:
-    with st.spinner("Preparing your secure session..."):
-        cookie_controller.getAll()
-        time.sleep(1)
-
-    st.session_state["cookie_component_loaded"] = True
-    st.rerun()
+cookie_controller = st.session_state["cookie_controller_v2"]
 
 
 class EncryptedCookieStorage(SyncSupportedStorage):
@@ -344,10 +340,18 @@ class EncryptedCookieStorage(SyncSupportedStorage):
         if key in self.memory:
             return self.memory[key]
 
+        name = self.cookie_name(key)
+
         try:
-            stored_value = self.controller.get(self.cookie_name(key))
-        except KeyError:
-            return None
+            stored_value = st.context.cookies.get(name)
+        except Exception:
+            stored_value = None
+
+        if not stored_value:
+            try:
+                stored_value = self.controller.get(name)
+            except KeyError:
+                stored_value = None
 
         if not stored_value:
             return None
@@ -367,7 +371,7 @@ class EncryptedCookieStorage(SyncSupportedStorage):
             zlib.error,
             UnicodeDecodeError
         ):
-            self.safely_remove_cookie(self.cookie_name(key))
+            self.safely_remove_cookie(name)
             return None
 
     def set_item(self, key, value):
@@ -394,13 +398,13 @@ class EncryptedCookieStorage(SyncSupportedStorage):
 stage = "Creating Supabase client"
 
 try:
-    if "supabase_client" not in st.session_state:
+    if "supabase_client_v2" not in st.session_state:
         auth_storage = EncryptedCookieStorage(
             cookie_controller,
             cipher
         )
 
-        st.session_state["supabase_client"] = create_client(
+        st.session_state["supabase_client_v2"] = create_client(
             SUPABASE_URL,
             SUPABASE_KEY,
             options=ClientOptions(
@@ -411,7 +415,7 @@ try:
             )
         )
 
-    supabase = st.session_state["supabase_client"]
+    supabase = st.session_state["supabase_client_v2"]
 
     stage = "Restoring saved authentication session"
     current_session = supabase.auth.get_session()
@@ -422,22 +426,30 @@ try:
     )
 
     if auth_error:
+        st.session_state.pop("pending_google_oauth_url_v2", None)
         st.error(f"Sign-in failed: {auth_error}")
+        st.query_params.clear()
 
     auth_code = st.query_params.get("code")
 
     if auth_code:
         stage = "Completing sign-in"
-        auth_response = supabase.auth.exchange_code_for_session(
+        supabase.auth.exchange_code_for_session(
             {"auth_code": auth_code}
         )
-
-        if auth_response.session:
-            st.query_params.clear()
-            st.rerun()
+        st.session_state.pop("pending_google_oauth_url_v2", None)
+        st.query_params.clear()
+        st.rerun()
 
     stage = "Checking current session"
     current_session = supabase.auth.get_session()
+
+    if current_session:
+        expires_at = getattr(current_session, "expires_at", None)
+        if expires_at and float(expires_at) <= time.time() + 60:
+            stage = "Refreshing expired authentication session"
+            refresh_response = supabase.auth.refresh_session()
+            current_session = refresh_response.session
 
 except Exception as e:
     st.error(f"Authentication failed during: {stage}")
@@ -512,7 +524,6 @@ if st.query_params.get("page") == "upgrade":
         """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
-
     st.info(
         "Pro subscriptions are not available yet. "
         "We're preparing the payment system and additional features."
@@ -535,10 +546,8 @@ with st.sidebar:
     if is_authenticated:
         try:
             current_user = supabase.auth.get_user()
-
             if current_user and current_user.user and current_user.user.email:
                 st.caption(f"Signed in as {current_user.user.email}")
-
         except Exception:
             st.caption("Signed in")
 
@@ -547,8 +556,8 @@ with st.sidebar:
                 supabase.auth.sign_out()
             except Exception:
                 pass
-
-            st.session_state.pop("supabase_client", None)
+            st.session_state.pop("supabase_client_v2", None)
+            st.session_state.pop("pending_google_oauth_url_v2", None)
             st.session_state.pop("supabase_auth_method", None)
             st.rerun()
 
@@ -591,7 +600,6 @@ def to_excel_bytes(df):
             max_len = max(
                 len(str(cell.value or "")) for cell in col
             ) + 4
-
             column_letter = get_column_letter(col_idx)
             worksheet.column_dimensions[column_letter].width = min(max_len, 40)
 
@@ -599,15 +607,12 @@ def to_excel_bytes(df):
 
 
 def get_daily_usage():
-    supabase.auth.get_session()
-
     response = supabase.rpc(
         "get_daily_usage",
         {"p_app_id": "receipt"}
     ).execute()
 
     result = response.data
-
     if not result:
         raise RuntimeError("Supabase did not return a usage result.")
 
@@ -615,15 +620,12 @@ def get_daily_usage():
 
 
 def consume_daily_batch():
-    supabase.auth.get_session()
-
     response = supabase.rpc(
         "consume_daily_usage",
         {"p_app_id": "receipt"}
     ).execute()
 
     result = response.data
-
     if not result:
         raise RuntimeError("Supabase did not return a usage result.")
 
@@ -656,31 +658,34 @@ if not is_authenticated and not is_vip:
 
         if auth_method == "Google":
             try:
-                oauth_response = supabase.auth.sign_in_with_oauth(
-                    {
-                        "provider": "google",
-                        "options": {
-                            "redirect_to": APP_URL
+                oauth_url = st.session_state.get("pending_google_oauth_url_v2")
+
+                if not oauth_url:
+                    oauth_response = supabase.auth.sign_in_with_oauth(
+                        {
+                            "provider": "google",
+                            "options": {
+                                "redirect_to": APP_URL
+                            }
                         }
-                    }
+                    )
+
+                    oauth_url = getattr(oauth_response, "url", None)
+                    if not oauth_url and getattr(oauth_response, "data", None):
+                        oauth_url = getattr(oauth_response.data, "url", None)
+
+                    if not isinstance(oauth_url, str) or not oauth_url.startswith("https://"):
+                        raise RuntimeError("Supabase did not return a valid Google sign-in URL.")
+
+                    st.session_state["pending_google_oauth_url_v2"] = oauth_url
+
+                safe_oauth_url = html.escape(oauth_url, quote=True)
+                st.markdown(
+                    f'<a class="oauth-link" href="{safe_oauth_url}" target="_self">'
+                    'Continue with Google</a>',
+                    unsafe_allow_html=True
                 )
-
-                oauth_url = getattr(oauth_response, "url", None)
-
-                if not oauth_url and getattr(oauth_response, "data", None):
-                    oauth_url = getattr(oauth_response.data, "url", None)
-
-                if not isinstance(oauth_url, str) or not oauth_url.startswith("https://"):
-                    raise RuntimeError("Supabase did not return a valid Google sign-in URL.")
-
-                st.link_button(
-                    "Continue with Google",
-                    oauth_url,
-                    type="primary",
-                    use_container_width=True
-                )
-
-                st.caption("Google sign-in opens in a new tab.")
+                st.caption("Continue in this tab to finish signing in.")
 
             except Exception as e:
                 st.error(
@@ -689,12 +694,13 @@ if not is_authenticated and not is_vip:
                 )
 
         else:
+            st.session_state.pop("pending_google_oauth_url_v2", None)
+
             with st.form("email_sign_in_form"):
                 email_address = st.text_input(
                     "Email address",
                     placeholder="you@example.com"
                 )
-
                 email_submitted = st.form_submit_button(
                     "Send sign-in link",
                     use_container_width=True
@@ -713,12 +719,10 @@ if not is_authenticated and not is_vip:
                                 }
                             }
                         )
-
                         st.success(
                             "If email sign-in is available, a sign-in link will be sent. "
                             "Open it in this same browser to finish signing in."
                         )
-
                     except Exception as e:
                         st.error(
                             f"Couldn't send the sign-in email: "
@@ -743,10 +747,7 @@ elif is_authenticated:
         daily_limit = int(usage["daily_limit"])
         remaining = max(0, daily_limit - used)
 
-        st.info(
-            f"⚡ **Free plan:** {used}/{daily_limit} batches used today"
-        )
-
+        st.info(f"⚡ **Free plan:** {used}/{daily_limit} batches used today")
         st.progress(
             min(used / daily_limit, 1.0),
             text=f"{remaining} of {daily_limit} daily batches remaining"
@@ -756,71 +757,41 @@ elif is_authenticated:
             st.warning("You've reached today's batch limit.")
 
         st.markdown("**⏳ Daily limit resets in**")
-
         st.components.v1.html("""
-        <div style="
-            color: #f4f1f8;
-            font-family: sans-serif;
-            font-size: 25px;
-            font-weight: 750;
-            letter-spacing: 1px;
-            padding: 2px 0 8px 0;
-        ">
+        <div style="color:#f4f1f8;font-family:sans-serif;font-size:25px;font-weight:750;letter-spacing:1px;padding:2px 0 8px 0;">
             <span id="vantage-countdown">Calculating...</span>
         </div>
-
-        <div style="
-            color: #a39da8;
-            font-family: sans-serif;
-            font-size: 12px;
-        ">
+        <div style="color:#a39da8;font-family:sans-serif;font-size:12px;">
             Resets at midnight UTC
         </div>
-
         <script>
         function updateCountdown() {
             const now = new Date();
-
             const reset = new Date(Date.UTC(
-                now.getUTCFullYear(),
-                now.getUTCMonth(),
-                now.getUTCDate() + 1,
-                0, 0, 0
+                now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0
             ));
-
-            let seconds = Math.max(
-                0,
-                Math.floor((reset - now) / 1000)
-            );
-
+            let seconds = Math.max(0, Math.floor((reset - now) / 1000));
             const hours = Math.floor(seconds / 3600);
             seconds %= 3600;
-
             const minutes = Math.floor(seconds / 60);
             seconds %= 60;
-
             document.getElementById("vantage-countdown").textContent =
                 String(hours).padStart(2, "0") + ":" +
                 String(minutes).padStart(2, "0") + ":" +
                 String(seconds).padStart(2, "0");
         }
-
         updateCountdown();
         setInterval(updateCountdown, 1000);
         </script>
         """, height=85)
 
     except Exception:
-        st.warning(
-            "Couldn't load your usage information. "
-            "Please refresh the page."
-        )
+        st.warning("Couldn't load your usage information. Please refresh the page.")
 
 
 st.divider()
 st.markdown("### Upload receipts and invoices")
 st.caption("Upload up to 3 files per free batch. You can edit the extracted spreadsheet before downloading.")
-
 
 uploaded_files = st.file_uploader(
     "Drop receipts or invoices (PDF, PNG, JPG)",
@@ -903,14 +874,12 @@ if uploaded_files:
         if not is_vip:
             try:
                 usage_result = consume_daily_batch()
-
                 if not usage_result["allowed"]:
                     st.warning(
                         f"You've used all {FREE_DAILY_BATCHES} free batches for today. "
                         "Your limit resets at midnight UTC."
                     )
                     st.stop()
-
             except Exception as e:
                 st.error(
                     f"Could not verify your daily usage with Supabase: "
@@ -961,11 +930,8 @@ if uploaded_files:
                 )
 
                 data = response.parsed
-
                 if data is None:
-                    raise ValueError(
-                        "Gemini did not return structured receipt data."
-                    )
+                    raise ValueError("Gemini did not return structured receipt data.")
 
                 rows.append({
                     "Date": data.date,
@@ -999,7 +965,6 @@ if uploaded_files:
                     os.remove(tmp_path)
 
         progress.progress(1.0, text="Extraction complete!")
-
         st.session_state["extracted_df"] = pd.DataFrame(rows)
         st.rerun()
 
@@ -1008,7 +973,6 @@ if "extracted_df" in st.session_state:
     df = st.session_state["extracted_df"]
 
     st.divider()
-
     st.markdown("### Extraction Summary")
 
     m1, m2, m3 = st.columns(3)
@@ -1017,13 +981,11 @@ if "extracted_df" in st.session_state:
     m3.metric("Total Expenses", f"${df['Total ($)'].sum():,.2f}")
 
     st.markdown("### Extracted Expenses")
-
     edited_df = st.data_editor(
         df,
         use_container_width=True,
         hide_index=True
     )
-
     st.session_state["extracted_df"] = edited_df
 
     st.caption(
