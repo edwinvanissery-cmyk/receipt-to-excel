@@ -4,6 +4,7 @@ python-dotenv
 pandas
 openpyxl
 pydantic
+streamlit>=1.37
 supabase==2.34.3
-streamlit-cookies-controller
+streamlit-cookies-controller==0.0.4
 cryptography
