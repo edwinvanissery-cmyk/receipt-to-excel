@@ -1,86 +1,35 @@
-
 import os
+import io
 import time
 import tempfile
 import base64
-import html
+import pandas as pd
 import streamlit as st
-
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
-from google.genai import errors
 from supabase import create_client
-
+from openpyxl.utils import get_column_letter
 
 load_dotenv()
 
+API_KEY = os.getenv("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+VIP_PASSCODE = os.getenv("VIP_PASSCODE") or st.secrets.get("VIP_PASSCODE")
 
-def get_setting(name):
-    value = os.getenv(name)
-    if value:
-        return value
-    try:
-        return st.secrets.get(name)
-    except Exception:
-        return None
+SUPABASE_URL = st.secrets.get("SUPABASE_URL")
+SUPABASE_SECRET_KEY = st.secrets.get("SUPABASE_SECRET_KEY")
 
-
-API_KEY = get_setting("GEMINI_API_KEY")
-VIP_PASSCODE = get_setting("VIP_PASSCODE")
-SUPABASE_URL = get_setting("SUPABASE_URL")
-SUPABASE_SECRET_KEY = get_setting("SUPABASE_SECRET_KEY")
-
+FREE_DAILY_BATCHES = 2
+FREE_FILES_PER_BATCH = 3
+APP_ID = "receipt"
 
 st.set_page_config(
-    page_title="Photo → Listing | Vantage Studio",
-    page_icon="🏷️",
+    page_title="Receipt & Invoice → Excel | Vantage Studio",
+    page_icon="🧾",
     layout="centered",
     initial_sidebar_state="collapsed"
 )
-
-
-
-if not all([SUPABASE_URL, SUPABASE_SECRET_KEY]):
-    st.error(
-        "Supabase is not configured. Add SUPABASE_URL and "
-        "SUPABASE_SECRET_KEY to Streamlit Secrets."
-    )
-    st.stop()
-
-is_logged_in = st.user.is_logged_in
-google_user_id = None
-google_email = ""
-
-if is_logged_in:
-    google_user_id = st.user.get("sub")
-    google_email = st.user.get("email", "")
-    email_verified = st.user.get("email_verified")
-    token_expiry = st.user.get("exp")
-
-    if token_expiry:
-        try:
-            if int(token_expiry) <= int(time.time()):
-                st.logout()
-                st.stop()
-        except (TypeError, ValueError):
-            st.error("Your Google login could not be validated. Please sign in again.")
-            if st.button("Sign out"):
-                st.logout()
-            st.stop()
-
-    if not google_user_id or email_verified is not True:
-        st.error("A verified Google account is required. Please sign out and sign in again.")
-        if st.button("Sign out"):
-            st.logout()
-        st.stop()
-
-@st.cache_resource
-def get_supabase_client(url: str, secret_key: str):
-    return create_client(url, secret_key)
-
-supabase = get_supabase_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
 
 st.markdown("""
 <style>
@@ -94,46 +43,13 @@ st.markdown("""
         --vantage-muted: #a39da8;
     }
 
-    .stApp, [data-testid="stAppViewContainer"] {
+    .stApp {
         background: var(--vantage-bg);
         color: var(--vantage-text);
     }
 
-    @keyframes loginCardGlow {
-        0%, 100% {
-            box-shadow: 0 0 0 1px rgba(149, 101, 245, 0.30),
-                        0 0 14px rgba(149, 101, 245, 0.10);
-            border-color: rgba(149, 101, 245, 0.55);
-        }
-        50% {
-            box-shadow: 0 0 0 1px rgba(149, 101, 245, 0.55),
-                        0 0 24px rgba(149, 101, 245, 0.22);
-            border-color: rgba(169, 130, 255, 0.90);
-        }
-    }
-
-    .st-key-google_login_card {
-        background: linear-gradient(135deg, rgba(149, 101, 245, 0.10), #1b1a19 58%);
-        border: 1px solid rgba(149, 101, 245, 0.60);
-        border-radius: 14px;
-        padding: 5px 16px 10px 16px;
-        animation: loginCardGlow 3.4s ease-in-out infinite;
-    }
-
-    .st-key-google_login_card [data-testid="stButton"] button {
-        background: linear-gradient(100deg, #7545d6, #9565f5);
-        border: 1px solid #a982ff;
-        box-shadow: 0 0 12px rgba(149, 101, 245, 0.24);
-        font-weight: 750;
-    }
-
-    .st-key-google_login_card [data-testid="stButton"] button:hover {
-        background: linear-gradient(100deg, #9565f5, #aa83ff);
-        box-shadow: 0 0 20px rgba(149, 101, 245, 0.48);
-        transform: translateY(-1px);
-    }
-
-    [data-testid="stHeader"] {
+    [data-testid="stHeader"],
+    [data-testid="stAppViewContainer"] {
         background: transparent;
     }
 
@@ -143,8 +59,13 @@ st.markdown("""
         padding-bottom: 3rem;
     }
 
-    h1, h2, h3, p, label {
-        color: var(--vantage-text);
+    h1, h2, h3 {
+        color: var(--vantage-text) !important;
+        letter-spacing: -0.7px;
+    }
+
+    p, label, .stCaption {
+        color: var(--vantage-muted);
     }
 
     .brand-header {
@@ -176,37 +97,10 @@ st.markdown("""
     }
 
     .app-description {
-        color: var(--vantage-muted);
+        color: #a39da8;
         font-size: 0.92rem;
         line-height: 1.6;
         margin-bottom: 23px;
-    }
-
-    @keyframes upgradeGlow {
-        0%, 100% {
-            box-shadow: 0 0 5px rgba(149, 101, 245, 0.25),
-                        0 0 12px rgba(149, 101, 245, 0.12);
-        }
-        50% {
-            box-shadow: 0 0 12px rgba(149, 101, 245, 0.55),
-                        0 0 25px rgba(149, 101, 245, 0.25);
-        }
-    }
-
-    div.st-key-upgrade_entry button {
-        background: linear-gradient(100deg, #7545d6, #9565f5);
-        border: 1px solid #a982ff;
-        color: white;
-        font-weight: 750;
-        animation: upgradeGlow 2.5s ease-in-out infinite;
-        transition: 0.2s ease;
-    }
-
-    div.st-key-upgrade_entry button:hover {
-        background: linear-gradient(100deg, #9565f5, #aa83ff);
-        border-color: #c0a5ff;
-        transform: translateY(-2px);
-        box-shadow: 0 0 18px rgba(149, 101, 245, 0.65);
     }
 
     .upgrade-card {
@@ -235,43 +129,15 @@ st.markdown("""
         line-height: 1.6;
     }
 
-    .stButton > button,
-    .stDownloadButton > button {
-        background: var(--vantage-purple-dark);
-        color: white;
-        border: 1px solid var(--vantage-purple-dark);
-        border-radius: 9px;
-        font-weight: 650;
-        transition: 0.2s ease;
-    }
-
-    .stButton > button:hover,
-    .stDownloadButton > button:hover {
-        background: var(--vantage-purple);
-        border-color: var(--vantage-purple);
-        color: white;
-    }
-
-    .stButton > button:focus,
-    .stDownloadButton > button:focus {
-        box-shadow: 0 0 0 2px rgba(149, 101, 245, 0.35);
-        border-color: var(--vantage-purple);
-        color: white;
-    }
-
-    .stButton > button p,
-    .stDownloadButton > button p,
-    .stButton > button span,
-    .stDownloadButton > button span {
-        color: #ffffff !important;
-        opacity: 1 !important;
-    }
-
     [data-testid="stFileUploader"] {
-        background: var(--vantage-card);
+        background: #1b1a19;
         border: 1px solid #3a343e;
         border-radius: 13px;
         padding: 12px;
+    }
+
+    [data-testid="stFileUploader"]:hover {
+        border-color: var(--vantage-purple);
     }
 
     [data-testid="stFileUploaderDropzone"] {
@@ -284,8 +150,43 @@ st.markdown("""
         border-color: var(--vantage-purple);
     }
 
+    [data-testid="stFileUploaderDropzoneInstructions"] {
+        color: #c8c0d0;
+    }
+
+    .stButton > button,
+    .stDownloadButton > button,
+    [data-testid="stLinkButton"] a {
+        border-radius: 9px;
+        font-weight: 650;
+        transition: 0.2s ease;
+    }
+
+    .stButton > button,
+    .stDownloadButton > button,
+    [data-testid="stLinkButton"] a {
+        background: var(--vantage-purple-dark);
+        color: white !important;
+        border: 1px solid var(--vantage-purple-dark);
+    }
+
+    .stButton > button:hover,
+    .stDownloadButton > button:hover,
+    [data-testid="stLinkButton"] a:hover {
+        background: var(--vantage-purple);
+        border-color: var(--vantage-purple);
+        color: white !important;
+    }
+
+    .stButton > button p,
+    .stButton > button span,
+    .stDownloadButton > button p,
+    .stDownloadButton > button span {
+        color: white !important;
+    }
+
     [data-testid="stMetric"] {
-        background: var(--vantage-card);
+        background: #1b1a19;
         border: 1px solid var(--vantage-border);
         border-radius: 12px;
         padding: 15px 17px;
@@ -296,46 +197,14 @@ st.markdown("""
     }
 
     [data-testid="stMetricValue"] {
-        color: var(--vantage-text);
+        color: #f4f1f8;
     }
 
-    .price-card {
-        background: var(--vantage-card);
+    [data-testid="stDataFrame"],
+    [data-testid="stDataEditor"] {
         border: 1px solid var(--vantage-border);
-        border-radius: 12px;
-        padding: 15px 17px;
-        min-height: 105px;
-        width: 100%;
-        box-sizing: border-box;
-    }
-
-    .price-label {
-        color: #aaa1b2;
-        font-size: 14px;
-        margin-bottom: 9px;
-    }
-
-    .price-value {
-        color: var(--vantage-text);
-        font-size: clamp(19px, 2.2vw, 27px);
-        font-weight: 600;
-        line-height: 1.3;
-        overflow-wrap: anywhere;
-        white-space: normal;
-    }
-
-    [data-testid="stTextArea"] textarea,
-    [data-testid="stTextInput"] input {
-        background: #211f20;
-        color: white;
-        border: 1px solid var(--vantage-border);
-        border-radius: 8px;
-    }
-
-    [data-testid="stSelectbox"] > div > div {
-        background: #211f20;
-        border-color: var(--vantage-border);
-        border-radius: 8px;
+        border-radius: 10px;
+        overflow: hidden;
     }
 
     [data-testid="stAlert"] {
@@ -346,12 +215,73 @@ st.markdown("""
         background-color: var(--vantage-purple);
     }
 
+    .stTextInput input {
+        background: #211f20;
+        border: 1px solid var(--vantage-border);
+        color: white;
+        border-radius: 8px;
+    }
+
+    div[data-baseweb="popover"] {
+        background: #211f20;
+    }
+
+    hr {
+        border-color: #35312f;
+    }
+
     [data-testid="stSidebar"] {
         background: #171514;
     }
 
-    hr {
-        border-color: var(--vantage-border);
+    .st-key-login-card {
+        border: 1px solid rgba(149, 101, 245, 0.72);
+        border-radius: 16px;
+        padding: 1.15rem 1.25rem 0.85rem;
+        background: linear-gradient(135deg, rgba(79, 48, 126, 0.25), rgba(27, 26, 25, 0.98) 65%);
+        box-shadow: 0 0 18px rgba(149, 101, 245, 0.16),
+                    0 0 38px rgba(149, 101, 245, 0.08);
+        animation: vantage-login-glow 3.2s ease-in-out infinite;
+    }
+
+    .st-key-login-card [data-testid="stVerticalBlockBorderWrapper"] {
+        border: none !important;
+        background: transparent !important;
+    }
+
+    .st-key-login-card .stButton > button {
+        background: linear-gradient(100deg, #7545d6, #9565f5) !important;
+        border: 1px solid #a783ff !important;
+        box-shadow: 0 0 13px rgba(149, 101, 245, 0.28);
+        font-weight: 750;
+        min-height: 2.8rem;
+        transition: all 0.2s ease;
+    }
+
+    .st-key-login-card .stButton > button:hover {
+        background: linear-gradient(100deg, #8755e8, #a77cff) !important;
+        border-color: #c0a5ff !important;
+        box-shadow: 0 0 20px rgba(149, 101, 245, 0.48);
+        transform: translateY(-1px);
+    }
+
+    @keyframes vantage-login-glow {
+        0%, 100% {
+            box-shadow: 0 0 15px rgba(149, 101, 245, 0.13),
+                        0 0 30px rgba(149, 101, 245, 0.06);
+            border-color: rgba(149, 101, 245, 0.58);
+        }
+        50% {
+            box-shadow: 0 0 23px rgba(149, 101, 245, 0.25),
+                        0 0 46px rgba(149, 101, 245, 0.11);
+            border-color: rgba(177, 145, 255, 0.88);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .st-key-login-card {
+            animation: none;
+        }
     }
 
     @media (max-width: 650px) {
@@ -369,7 +299,6 @@ st.markdown("""
     }
 </style>
 """, unsafe_allow_html=True)
-
 
 logo_path = "vantage-studio-v-logo.png"
 
@@ -392,18 +321,89 @@ else:
     """, unsafe_allow_html=True)
 
 
-if st.query_params.get("page") == "upgrade":
+if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+    st.error(
+        "Supabase configuration is incomplete. Add SUPABASE_URL and "
+        "SUPABASE_SECRET_KEY to Streamlit Secrets."
+    )
+    st.stop()
 
+try:
+    supabase = create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
+except Exception as e:
+    st.error(f"Could not connect to Supabase: {type(e).__name__}: {str(e)[:250]}")
+    st.stop()
+
+
+def get_google_user_id():
+    if not st.user.is_logged_in:
+        return None
+
+    try:
+        expires_at = int(st.user.get("exp", 0))
+        if expires_at and expires_at <= int(time.time()):
+            st.logout()
+            return None
+
+        if st.user.get("email_verified") is not True:
+            return None
+
+        subject = st.user.get("sub")
+        if not subject:
+            return None
+
+        return str(subject)
+    except Exception:
+        return None
+
+
+google_user_id = get_google_user_id()
+is_authenticated = google_user_id is not None
+
+
+def get_daily_usage(user_id):
+    response = supabase.rpc(
+        "get_google_daily_usage",
+        {
+            "p_user_id": user_id,
+            "p_app_id": APP_ID
+        }
+    ).execute()
+
+    result = response.data
+    if not result:
+        raise RuntimeError("Supabase did not return a usage result.")
+
+    return result[0] if isinstance(result, list) else result
+
+
+def consume_daily_batch(user_id):
+    response = supabase.rpc(
+        "consume_google_daily_usage",
+        {
+            "p_user_id": user_id,
+            "p_app_id": APP_ID
+        }
+    ).execute()
+
+    result = response.data
+    if not result:
+        raise RuntimeError("Supabase did not return a usage result.")
+
+    return result[0] if isinstance(result, list) else result
+
+
+if st.query_params.get("page") == "upgrade":
     st.markdown("""
-    <div style="text-align:center; margin-top:15px;">
+    <div style="text-align:center;margin-top:15px;">
         <div style="color:#9565f5;font-weight:750;letter-spacing:1px;">
             VANTAGE STUDIO
         </div>
         <h1 style="font-size:2.2rem;margin-bottom:5px;">
-            Photo → Listing Pro
+            Receipt & Invoice → Excel Pro
         </h1>
         <p style="color:#a39da8;">
-            Create better listings and streamline your selling workflow.
+            Take your expense management further.
         </p>
     </div>
     """, unsafe_allow_html=True)
@@ -420,16 +420,14 @@ if st.query_params.get("page") == "upgrade":
                 $0 <span style="font-size:14px;font-weight:400;">/ month</span>
             </div>
             <p class="upgrade-muted">
-                Everything currently available in Photo → Listing.
+                Everything you need for everyday receipt and invoice extraction.
             </p>
             <hr>
-            <p>✓ AI-generated listing titles</p>
-            <p>✓ Product descriptions and highlights</p>
-            <p>✓ Search tags and keywords</p>
-            <p>✓ TikTok and Reels captions</p>
-            <p>✓ AI-estimated price ranges</p>
-            <p>✓ Up to 4 photos per listing</p>
-            <p>✓ Shared hourly generation limit</p>
+            <p>✓ 2 batches per day</p>
+            <p>✓ Up to 3 files per batch</p>
+            <p>✓ Editable spreadsheet results</p>
+            <p>✓ Excel and CSV exports</p>
+            <p>✓ Expense and tax summaries</p>
         </div>
         """, unsafe_allow_html=True)
 
@@ -444,14 +442,14 @@ if st.query_params.get("page") == "upgrade":
                 $4.99 <span style="font-size:14px;font-weight:400;">/ month</span>
             </div>
             <p class="upgrade-muted">
-                Planned additional tools for more serious listing workflows.
+                More capacity for larger expense workflows.
             </p>
             <hr>
-            <p>✦ Higher listing generation limits</p>
-            <p>✦ Expanded photo processing capacity</p>
-            <p>✦ Saved listing history</p>
-            <p>✦ Reusable listing preferences</p>
-            <p>✦ Additional listing tools</p>
+            <p>✦ Up to 30 batches per day</p>
+            <p>✦ Up to 25 files per batch</p>
+            <p>✦ Expanded extraction capacity</p>
+            <p>✦ Advanced expense organization</p>
+            <p>✦ Additional spreadsheet tools</p>
             <div style="margin-top:15px;color:#b99aff;font-size:12px;">
                 Planned features — not available yet.
             </div>
@@ -459,602 +457,360 @@ if st.query_params.get("page") == "upgrade":
         """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
-
     st.info(
         "Pro subscriptions are not available yet. "
         "We're preparing the payment system and additional features."
     )
 
-    if st.button("← Back to Photo → Listing", use_container_width=True):
+    if st.button("← Back to Receipt & Invoice → Excel", use_container_width=True):
         st.query_params.clear()
         st.rerun()
 
     st.stop()
 
 
-if st.button(
-    "✦  Explore Photo → Listing Pro",
-    key="upgrade_entry",
-    use_container_width=True
-):
-    st.query_params["page"] = "upgrade"
-    st.rerun()
+with st.sidebar:
+    if st.button("✦ Explore Receipt & Invoice Pro", use_container_width=True):
+        st.query_params["page"] = "upgrade"
+        st.rerun()
+
+    st.divider()
+
+    if is_authenticated:
+        st.caption(f"Signed in as {st.user.get('email', 'Google account')}")
+
+        if st.button("Sign out", use_container_width=True):
+            st.logout()
+
+    with st.expander("Admin Access"):
+        vip_code = st.text_input("Passcode", type="password")
+
+is_vip = bool(VIP_PASSCODE and vip_code == VIP_PASSCODE) if "vip_code" in locals() else False
 
 
-DAILY_LIMIT = 2
-
-@st.cache_resource
-def get_genai_client(api_key: str):
-    return genai.Client(api_key=api_key)
-
-
-def get_daily_usage():
-    response = supabase.rpc(
-        "get_google_daily_usage",
-        {
-            "p_user_id": google_user_id,
-            "p_app_id": "photo"
-        }
-    ).execute()
-
-    result = response.data
-    if not result:
-        raise RuntimeError("Supabase did not return a usage result.")
-    return result[0] if isinstance(result, list) else result
-
-
-def consume_listing_generation():
-    response = supabase.rpc(
-        "consume_google_daily_usage",
-        {
-            "p_user_id": google_user_id,
-            "p_app_id": "photo"
-        }
-    ).execute()
-
-    result = response.data
-    if not result:
-        raise RuntimeError("Supabase did not return a usage result.")
-    return result[0] if isinstance(result, list) else result
-
-
-if is_logged_in:
-    st.sidebar.caption(f"Signed in as {google_email}")
-    st.sidebar.button("Sign out", on_click=st.logout, use_container_width=True)
-
-
-with st.sidebar.expander("Admin Access"):
-    vip_code = st.text_input("Passcode", type="password")
-
-is_vip = bool(VIP_PASSCODE and vip_code == VIP_PASSCODE)
-
-
-class ListingPack(BaseModel):
-
-    seo_title: str = Field(
-        description="High-converting, keyword-rich listing title tailored to the chosen platform. Maximum 80 characters."
+class ReceiptData(BaseModel):
+    date: str = Field(
+        description="Date on receipt/invoice in YYYY-MM-DD format, or 'Unknown'"
+    )
+    vendor: str = Field(
+        description="Store, company, or merchant name"
+    )
+    category: str = Field(
+        description="Business expense category: Meals, Travel, Office Supplies, Software, Utilities, Equipment, or Other"
+    )
+    tax: float = Field(
+        description="Tax amount as a number (0.0 if none listed)"
+    )
+    total: float = Field(
+        description="Final total paid as a number"
+    )
+    notes: str = Field(
+        description="Brief 3-5 word summary of what was bought"
     )
 
-    suggested_price_range: str = Field(
-        description="A realistic estimated price range based on the item's identity, condition, and general market knowledge. Do not claim live marketplace verification."
-    )
 
-    pricing_notes: str = Field(
-        description="Brief explanation of the estimated pricing, relevant factors, and uncertainty. Explicitly disclose that live marketplace listings were not checked."
-    )
+def to_excel_bytes(df):
+    output = io.BytesIO()
 
-    detected_details: str = Field(
-        description="Confirmed or likely item name, model, brand, colors, material, and condition. Distinguish uncertain details."
-    )
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="Expenses")
+        worksheet = writer.sheets["Expenses"]
 
-    description: str = Field(
-        description="Persuasive, clean product description ready to paste into the listing."
-    )
+        for col_idx, col in enumerate(worksheet.columns, start=1):
+            max_len = max(
+                len(str(cell.value or "")) for cell in col
+            ) + 4
+            column_letter = get_column_letter(col_idx)
+            worksheet.column_dimensions[column_letter].width = min(max_len, 40)
 
-    bullet_highlights: list[str] = Field(
-        description="Five punchy feature and benefit bullet points."
-    )
-
-    search_tags: list[str] = Field(
-        description="Ten high-intent SEO tags or keywords."
-    )
-
-    tiktok_hook_and_caption: str = Field(
-        description="A scroll-stopping 15-second TikTok/Reels hook plus a short caption with four relevant hashtags."
-    )
+    return output.getvalue()
 
 
 st.markdown("""
-<div class="app-heading">🏷️ Photo → Listing</div>
+<div class="app-heading">🧾 Receipt & Invoice → Excel</div>
 <div class="app-description">
-Upload 1–4 product photos, optionally specify the exact model,
-and generate a marketplace-ready listing and promotional pack.
+Upload messy receipt photos or PDF invoices and extract them into a clean,
+tax-ready Excel spreadsheet in seconds.
 </div>
 """, unsafe_allow_html=True)
 
-if not is_logged_in:
-    with st.container(key="google_login_card", border=True):
-        st.subheader("Save your daily usage")
-        st.caption("Sign in with Google to keep your free daily listing generations connected to your account.")
-        if st.button(
+
+if not is_authenticated and not is_vip:
+    with st.container(border=True, key="login-card"):
+        st.markdown("### Save your daily usage")
+        st.caption(
+            "Sign in with Google to keep your free daily batches connected to your account."
+        )
+
+        st.button(
             "Continue with Google",
             type="primary",
             use_container_width=True,
-            key="photo_google_login"
-        ):
-            st.login()
-        st.caption("You can upload product photos below. Sign-in is required only when you start generating a listing.")
-
-
-usage_badge = st.empty()
-
-
-def render_usage_badge():
-    if is_vip:
-        usage_badge.success(
-            "👑 **VIP MODE ACTIVE** — Unlimited listing packs unlocked"
+            on_click=st.login
         )
-        return
 
+        st.caption(
+            "You can upload files below. Sign-in is required only when you start an extraction."
+        )
+
+elif is_authenticated:
+    st.success("You're signed in. Your daily usage is saved to your Google account.")
+
+
+if is_vip:
+    st.success("👑 **VIP MODE ACTIVE** — Unlimited batch extractions unlocked")
+
+elif is_authenticated:
     try:
-        usage = get_daily_usage()
+        usage = get_daily_usage(google_user_id)
         used = int(usage["used"])
         daily_limit = int(usage["daily_limit"])
         remaining = max(0, daily_limit - used)
 
-        usage_badge.info(
-            f"⚡ **Free plan:** {used}/{daily_limit} listing generations used today"
-        )
-
+        st.info(f"⚡ **Free plan:** {used}/{daily_limit} batches used today")
         st.progress(
             min(used / daily_limit, 1.0),
-            text=f"{remaining} of {daily_limit} daily generations remaining"
+            text=f"{remaining} of {daily_limit} daily batches remaining"
         )
 
         if remaining == 0:
-            st.warning("You've reached today's listing generation limit.")
+            st.warning("You've reached today's batch limit.")
 
         st.markdown("**⏳ Daily limit resets in**")
-        st.components.v1.html(
-            """
-            <div id="photo-countdown"
-                 style="font-family: sans-serif; color: #f4f1f8;
-                        font-size: 25px; font-weight: 700;
-                        padding: 4px 0 10px 0;">
-                00:00:00
-            </div>
-            <script>
-            const target = new Date();
-            target.setUTCHours(24, 0, 0, 0);
+        st.components.v1.html("""
+        <div style="color:#f4f1f8;font-family:sans-serif;font-size:25px;font-weight:750;letter-spacing:1px;padding:2px 0 8px 0;">
+            <span id="vantage-countdown">Calculating...</span>
+        </div>
+        <div style="color:#a39da8;font-family:sans-serif;font-size:12px;">
+            Resets at midnight UTC
+        </div>
+        <script>
+        function updateCountdown() {
+            const now = new Date();
+            const reset = new Date(Date.UTC(
+                now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0
+            ));
+            let seconds = Math.max(0, Math.floor((reset - now) / 1000));
+            const hours = Math.floor(seconds / 3600);
+            seconds %= 3600;
+            const minutes = Math.floor(seconds / 60);
+            seconds %= 60;
+            document.getElementById("vantage-countdown").textContent =
+                String(hours).padStart(2, "0") + ":" +
+                String(minutes).padStart(2, "0") + ":" +
+                String(seconds).padStart(2, "0");
+        }
+        updateCountdown();
+        setInterval(updateCountdown, 1000);
+        </script>
+        """, height=85)
 
-            function updatePhotoCountdown() {
-                const now = new Date();
-                const remaining = Math.max(0, target - now);
-                const hours = Math.floor(remaining / 3600000);
-                const minutes = Math.floor((remaining % 3600000) / 60000);
-                const seconds = Math.floor((remaining % 60000) / 1000);
-                const el = document.getElementById("photo-countdown");
-
-                if (el) {
-                    el.textContent =
-                        String(hours).padStart(2, "0") + ":" +
-                        String(minutes).padStart(2, "0") + ":" +
-                        String(seconds).padStart(2, "0");
-                }
-            }
-
-            updatePhotoCountdown();
-            setInterval(updatePhotoCountdown, 1000);
-            </script>
-            """,
-            height=65
-        )
-
-    except Exception:
-        usage_badge.warning(
-            "Couldn't load your usage information. Please refresh the page."
+    except Exception as e:
+        st.warning(
+            "Couldn't load your usage information. "
+            f"Supabase returned {type(e).__name__}: {str(e)[:180]}"
         )
 
 
-if is_logged_in:
-    render_usage_badge()
+st.divider()
+st.markdown("### Upload receipts and invoices")
+st.caption("Upload up to 3 files per free batch. You can edit the extracted spreadsheet before downloading.")
 
-
-col_plat, col_cond = st.columns(2)
-
-with col_plat:
-    platform = st.selectbox(
-        "Target Marketplace:",
-        [
-            "eBay",
-            "Facebook Marketplace",
-            "TikTok Shop",
-            "Etsy",
-            "Poshmark",
-            "Mercari",
-            "Shopify / Amazon"
-        ]
-    )
-
-with col_cond:
-    condition = st.selectbox(
-        "Item Condition:",
-        [
-            "Brand New / With Tags",
-            "Like New / Open Box",
-            "Good (Lightly Used)",
-            "Vintage / Pre-Owned"
-        ]
-    )
-
-
-product_name = st.text_input(
-    "Product Name / Brand / Model (Optional, prevents mis-IDs):",
-    placeholder="e.g., Nike Ja 3 basketball shoes, Sony WH-1000XM5, Vintage Levi's 501"
-)
-
-
-extra_notes = st.text_input(
-    "Additional Details (Size, colorway, flaws, measurements):",
-    placeholder="e.g., Men's US 10.5, minor scuff on midsole, includes original box..."
-)
-
-
-uploaded_photos = st.file_uploader(
-    "Upload 1–4 Product Photos (JPG, PNG, WEBP)",
-    type=["jpg", "jpeg", "png", "webp"],
+uploaded_files = st.file_uploader(
+    "Drop receipts or invoices (PDF, PNG, JPG)",
+    type=["pdf", "png", "jpg", "jpeg"],
     accept_multiple_files=True
 )
 
 
-if uploaded_photos:
-
-    if len(uploaded_photos) > 4:
-        st.warning("Please upload up to 4 photos per item.")
+if uploaded_files:
+    if not API_KEY:
+        st.error("Missing GEMINI_API_KEY! Add it to your .env file or Streamlit Secrets.")
         st.stop()
 
-    cols = st.columns(len(uploaded_photos))
-
-    for i, img in enumerate(uploaded_photos):
-        cols[i].image(img, use_container_width=True)
-
-    if not API_KEY:
-        st.error(
-            "Missing GEMINI_API_KEY! "
-            "Add it to your .env file or Streamlit Secrets."
+    if not is_vip and len(uploaded_files) > FREE_FILES_PER_BATCH:
+        st.warning(
+            f"Free users can upload up to {FREE_FILES_PER_BATCH} files per batch. "
+            "Remove some files or explore Pro for larger batches."
         )
         st.stop()
 
-    client = get_genai_client(API_KEY)
+    if "export_fmt" not in st.session_state:
+        st.session_state["export_fmt"] = "Excel (.xlsx)"
 
-    if st.button(
-        "⚡ Generate Sell-Ready Listing Pack",
-        type="primary",
-        use_container_width=True
-    ):
+    if "extracted_df" in st.session_state:
+        col_gen, col_dl, col_arrow = st.columns([1.6, 1.5, 0.35], gap="small")
+    else:
+        col_gen = st.container()
 
-        if not is_logged_in:
-            st.warning("Sign in with Google to start generating a listing and save your daily usage.")
-            st.login()
+    with col_gen:
+        extract_clicked = st.button(
+            f"⚡ Extract {len(uploaded_files)} File(s)",
+            type="primary",
+            use_container_width=True
+        )
+
+    if "extracted_df" in st.session_state:
+        df = st.session_state["extracted_df"]
+        fmt = st.session_state["export_fmt"]
+
+        if fmt == "Excel (.xlsx)":
+            file_bytes = to_excel_bytes(df)
+            file_ext = "xlsx"
+            mime_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        else:
+            file_bytes = df.to_csv(index=False).encode("utf-8")
+            file_ext = "csv"
+            mime_type = "text/csv"
+
+        with col_dl:
+            st.download_button(
+                label=f"📥 Download {fmt.split()[0]}",
+                data=file_bytes,
+                file_name=f"extracted_expenses.{file_ext}",
+                mime=mime_type,
+                type="primary",
+                use_container_width=True
+            )
+
+        with col_arrow:
+            with st.popover("▾", use_container_width=True):
+                chosen = st.radio(
+                    "Spreadsheet Format:",
+                    ["Excel (.xlsx)", "CSV (.csv)"],
+                    captions=[
+                        "Auto-formatted columns",
+                        "Universal plain spreadsheet"
+                    ],
+                    index=0 if fmt == "Excel (.xlsx)" else 1
+                )
+
+                if chosen != fmt:
+                    st.session_state["export_fmt"] = chosen
+                    st.rerun()
+
+    if extract_clicked:
+        if not is_authenticated and not is_vip:
+            st.warning("Please sign in with Google before starting an extraction.")
             st.stop()
 
         if not is_vip:
             try:
-                usage_result = consume_listing_generation()
-
+                usage_result = consume_daily_batch(google_user_id)
                 if not usage_result["allowed"]:
                     st.warning(
-                        "You've reached today's free listing generation limit. "
-                        "Your allowance resets at midnight UTC."
+                        f"You've used all {FREE_DAILY_BATCHES} free batches for today. "
+                        "Your limit resets at midnight UTC."
                     )
-                    st.rerun()
-
-                render_usage_badge()
-
+                    st.stop()
             except Exception as e:
-                st.error("Couldn't verify your daily usage limit.")
-                st.code(str(e))
+                st.error(
+                    "Could not verify your daily usage with Supabase: "
+                    f"{type(e).__name__}: {str(e)[:250]}"
+                )
                 st.stop()
 
-        uploaded_gemini_files = []
-        temp_paths = []
+        client = genai.Client(api_key=API_KEY)
+        rows = []
+        progress = st.progress(0, text="Starting AI extraction...")
 
-        try:
-
-            with st.spinner(
-                "Analyzing product photos & generating your listing pack..."
-            ):
-
-                for photo in uploaded_photos:
-
-                    suffix = os.path.splitext(photo.name)[1].lower()
-
-                    mime = {
-                        ".jpg": "image/jpeg",
-                        ".jpeg": "image/jpeg",
-                        ".png": "image/png",
-                        ".webp": "image/webp"
-                    }.get(suffix)
-
-                    if not mime:
-                        raise ValueError(
-                            f"Unsupported image format: {suffix}"
-                        )
-
-                    with tempfile.NamedTemporaryFile(
-                        delete=False,
-                        suffix=suffix
-                    ) as tmp:
-
-                        tmp.write(photo.getvalue())
-                        temp_paths.append(tmp.name)
-
-                    with open(temp_paths[-1], "rb") as f:
-
-                        gemini_file = client.files.upload(
-                            file=f,
-                            config={"mime_type": mime}
-                        )
-
-                        uploaded_gemini_files.append(gemini_file)
-
-
-                model_hint = (
-                    product_name.strip()
-                    or "Not specified — identify carefully from photos"
-                )
-
-                notes_hint = extra_notes.strip() or "None"
-
-                prompt = (
-                    f"You are an expert reselling and e-commerce "
-                    f"listing specialist for {platform}.\n\n"
-
-                    f"USER-PROVIDED PRODUCT / BRAND / MODEL:\n"
-                    f"{model_hint}\n\n"
-
-                    f"Treat the user's supplied product identity as "
-                    f"authoritative when provided. Check it against "
-                    f"the photos and do not substitute a different "
-                    f"product model based on superficial resemblance.\n\n"
-
-                    f"ITEM CONDITION: {condition}\n\n"
-
-                    f"ADDITIONAL SELLER NOTES: {notes_hint}\n\n"
-
-                    f"Analyze the uploaded photos carefully.\n\n"
-
-                    f"IMPORTANT PRICING INSTRUCTIONS:\n"
-                    f"You do NOT have live marketplace search available. "
-                    f"Do not claim that you checked current listings, "
-                    f"completed sales, or live marketplace comparisons. "
-                    f"Provide a reasonable approximate price estimate "
-                    f"using your general product and market knowledge. "
-                    f"Clearly disclose that the estimate is unverified "
-                    f"and may differ from current marketplace prices. "
-                    f"If the exact product cannot be identified "
-                    f"confidently, communicate that uncertainty.\n\n"
-
-                    f"Generate a high-converting listing tailored to "
-                    f"{platform} buyers.\n\n"
-
-                    f"Create:\n"
-                    f"1. An SEO-optimized title (maximum 80 characters).\n"
-                    f"2. A realistic estimated price range.\n"
-                    f"3. Honest pricing notes explaining uncertainty.\n"
-                    f"4. Accurate product identification and details.\n"
-                    f"5. A persuasive product description.\n"
-                    f"6. Five useful bullet highlights.\n"
-                    f"7. Ten relevant search tags.\n"
-                    f"8. A 15-second TikTok/Reels promotional hook "
-                    f"and caption with four hashtags.\n\n"
-
-                    f"Never invent product specifications, authenticity, "
-                    f"or included accessories that cannot be established "
-                    f"from the photos or seller notes."
-                )
-
-
-                response = None
-                quota_hit = False
-                last_api_error = None
-
-                models = [
-                    "gemini-3.5-flash-lite",
-                    "gemini-3.5-flash"
-                ]
-
-                for model_name in models:
-                    for attempt in range(3):
-                        try:
-                            response = client.models.generate_content(
-                                model=model_name,
-                                contents=[
-                                    *uploaded_gemini_files,
-                                    prompt
-                                ],
-                                config=types.GenerateContentConfig(
-                                    response_mime_type="application/json",
-                                    response_schema=ListingPack
-                                )
-                            )
-
-                            if response and response.parsed:
-                                break
-
-                        except errors.APIError as api_err:
-                            last_api_error = api_err
-
-                            if api_err.code == 429:
-                                quota_hit = True
-                                break
-
-                            if api_err.code in (500, 503, 504):
-                                if attempt < 2:
-                                    time.sleep(2 ** (attempt + 1))
-                                    continue
-                                break
-
-                            raise
-
-                    if response and response.parsed:
-                        break
-
-                    response = None
-
-
-                if response is None or response.parsed is None:
-
-                    if quota_hit:
-                        raise RuntimeError(
-                            "Gemini returned HTTP 429 RESOURCE_EXHAUSTED "
-                            "for both generation attempts.\n\n"
-                            f"Last API error: {last_api_error}"
-                        )
-
-                    if last_api_error:
-                        raise RuntimeError(
-                            f"Gemini API error: {last_api_error}"
-                        )
-
-                    raise RuntimeError(
-                        "Gemini could not generate a valid structured "
-                        "listing after trying both models."
-                    )
-
-
-                st.session_state["listing_pack"] = response.parsed
-
-                st.rerun()
-
-
-        except Exception as e:
-
-            st.error(
-                f"Something went wrong: {type(e).__name__}"
+        for idx, file in enumerate(uploaded_files):
+            progress.progress(
+                idx / len(uploaded_files),
+                text=f"Reading {file.name}..."
             )
 
-            st.code(str(e))
+            suffix = os.path.splitext(file.name)[1].lower()
+            mime = (
+                "application/pdf"
+                if suffix == ".pdf"
+                else f"image/{suffix.lstrip('.').replace('jpg', 'jpeg')}"
+            )
+
+            gemini_file = None
+
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp.write(file.getvalue())
+                tmp_path = tmp.name
+
+            try:
+                with open(tmp_path, "rb") as f:
+                    gemini_file = client.files.upload(
+                        file=f,
+                        config={"mime_type": mime}
+                    )
+
+                response = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=[
+                        gemini_file,
+                        "Extract the expense details from this receipt or invoice accurately."
+                    ],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=ReceiptData
+                    )
+                )
+
+                data = response.parsed
+                if data is None:
+                    raise ValueError("Gemini did not return structured receipt data.")
+
+                rows.append({
+                    "Date": data.date,
+                    "Vendor": data.vendor,
+                    "Category": data.category,
+                    "Tax ($)": round(data.tax, 2),
+                    "Total ($)": round(data.total, 2),
+                    "Notes": data.notes,
+                    "Source File": file.name
+                })
+
+            except Exception as e:
+                rows.append({
+                    "Date": "Error",
+                    "Vendor": file.name,
+                    "Category": "Failed",
+                    "Tax ($)": 0.0,
+                    "Total ($)": 0.0,
+                    "Notes": str(e)[:40],
+                    "Source File": file.name
+                })
+
+            finally:
+                if gemini_file is not None:
+                    try:
+                        client.files.delete(name=gemini_file.name)
+                    except Exception:
+                        pass
+
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+
+        progress.progress(1.0, text="Extraction complete!")
+        st.session_state["extracted_df"] = pd.DataFrame(rows)
+        st.rerun()
 
 
-        finally:
-
-            for gf in uploaded_gemini_files:
-                try:
-                    client.files.delete(name=gf.name)
-                except Exception:
-                    pass
-
-            for p in temp_paths:
-                try:
-                    if os.path.exists(p):
-                        os.remove(p)
-                except Exception:
-                    pass
-
-
-if "listing_pack" in st.session_state:
-
-    pack = st.session_state["listing_pack"]
-
-    def output_height(text, chars_per_line=78):
-        lines = sum(
-            max(1, (len(line) + chars_per_line - 1) // chars_per_line)
-            for line in text.splitlines()
-        )
-        return max(90, min(650, lines * 30 + 35))
-
-
-    st.markdown("""
-    <style>
-        [data-testid="stTextArea"] textarea {
-            font-size: 16px !important;
-            line-height: 1.6 !important;
-            color: #f4f1f8 !important;
-            background-color: #211f20 !important;
-            border: 1px solid #51445e !important;
-            border-radius: 9px !important;
-            padding: 14px !important;
-            opacity: 1 !important;
-        }
-
-        [data-testid="stTextArea"] textarea:focus {
-            border-color: #9565f5 !important;
-            box-shadow: 0 0 0 1px #9565f5 !important;
-        }
-    </style>
-    """, unsafe_allow_html=True)
+if "extracted_df" in st.session_state:
+    df = st.session_state["extracted_df"]
 
     st.divider()
+    st.markdown("### Extraction Summary")
 
-    st.subheader("Your Listing Pack")
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Receipts Processed", len(df))
+    m2.metric("Total Tax", f"${df['Tax ($)'].sum():,.2f}")
+    m3.metric("Total Expenses", f"${df['Total ($)'].sum():,.2f}")
+
+    st.markdown("### Extracted Expenses")
+    edited_df = st.data_editor(
+        df,
+        use_container_width=True,
+        hide_index=True
+    )
+    st.session_state["extracted_df"] = edited_df
 
     st.caption(
-        "Pricing is an AI-generated estimate, not a live-verified "
-        "marketplace comparison. Check current listings before pricing."
-    )
-
-    m1, m2 = st.columns([1, 2])
-
-    with m1:
-        st.markdown(
-            f"""
-            <div class="price-card">
-                <div class="price-label">Estimated Price</div>
-                <div class="price-value">
-                    {html.escape(str(pack.suggested_price_range))}
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-    with m2:
-        st.info(
-            f"**Confirmed Item:** {pack.detected_details}\n\n"
-            f"**Pricing Notes:** {pack.pricing_notes}"
-        )
-
-    st.subheader("1. SEO Listing Title")
-
-    st.text_area(
-        "SEO Title",
-        value=pack.seo_title,
-        height=output_height(pack.seo_title),
-        label_visibility="collapsed"
-    )
-
-    st.subheader("2. Product Description & Highlights")
-
-    full_desc = (
-        pack.description
-        + "\n\nKey Highlights:\n"
-        + "\n".join(f"• {b}" for b in pack.bullet_highlights)
-    )
-
-    st.text_area(
-        "Product Description",
-        value=full_desc,
-        height=output_height(full_desc),
-        label_visibility="collapsed"
-    )
-
-    st.subheader("3. Search Tags / Keywords")
-
-    tags_text = ", ".join(pack.search_tags)
-
-    st.text_area(
-        "Search Tags",
-        value=tags_text,
-        height=output_height(tags_text),
-        label_visibility="collapsed"
-    )
-
-    st.subheader("4. TikTok / Reels Promo Hook & Caption")
-
-    st.text_area(
-        "TikTok Caption",
-        value=pack.tiktok_hook_and_caption,
-        height=output_height(pack.tiktok_hook_and_caption),
-        label_visibility="collapsed"
+        "💡 Click any cell to edit before downloading. Verify extracted figures before tax filing."
     )
