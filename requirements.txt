@@ -1,10 +1,8 @@
-streamlit
-google-genai
-python-dotenv
+streamlit[auth]>=1.66.0
 pandas
-openpyxl
+python-dotenv
 pydantic
-streamlit>=1.37
-supabase==2.34.3
-streamlit-cookies-controller==0.0.4
+google-genai
+supabase
 cryptography
+openpyxl
