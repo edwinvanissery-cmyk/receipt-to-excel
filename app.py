@@ -3,10 +3,6 @@ import io
 import time
 import tempfile
 import base64
-import json
-import hashlib
-import html
-import zlib
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
@@ -14,10 +10,6 @@ from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
 from supabase import create_client
-from supabase.client import ClientOptions
-from supabase_auth import SyncSupportedStorage
-from streamlit_cookies_controller import CookieController
-from cryptography.fernet import Fernet, InvalidToken
 from openpyxl.utils import get_column_letter
 
 load_dotenv()
@@ -26,14 +18,11 @@ API_KEY = os.getenv("GEMINI_API_KEY") or st.secrets.get("GEMINI_API_KEY")
 VIP_PASSCODE = os.getenv("VIP_PASSCODE") or st.secrets.get("VIP_PASSCODE")
 
 SUPABASE_URL = st.secrets.get("SUPABASE_URL")
-SUPABASE_KEY = st.secrets.get("SUPABASE_PUBLISHABLE_KEY")
-COOKIE_PASSWORD = st.secrets.get("SUPABASE_COOKIE_PASSWORD")
+SUPABASE_SECRET_KEY = st.secrets.get("SUPABASE_SECRET_KEY")
 
 FREE_DAILY_BATCHES = 2
 FREE_FILES_PER_BATCH = 3
-COOKIE_MAX_AGE = 60 * 60 * 24 * 30
-COOKIE_PREFIX = "vantage_receipt_auth_v2_"
-APP_URL = "https://receipt-to-excel.streamlit.app/"
+APP_ID = "receipt"
 
 st.set_page_config(
     page_title="Receipt & Invoice → Excel | Vantage Studio",
@@ -175,8 +164,7 @@ st.markdown("""
 
     .stButton > button,
     .stDownloadButton > button,
-    [data-testid="stLinkButton"] a,
-    .oauth-link {
+    [data-testid="stLinkButton"] a {
         background: var(--vantage-purple-dark);
         color: white !important;
         border: 1px solid var(--vantage-purple-dark);
@@ -184,8 +172,7 @@ st.markdown("""
 
     .stButton > button:hover,
     .stDownloadButton > button:hover,
-    [data-testid="stLinkButton"] a:hover,
-    .oauth-link:hover {
+    [data-testid="stLinkButton"] a:hover {
         background: var(--vantage-purple);
         border-color: var(--vantage-purple);
         color: white !important;
@@ -196,18 +183,6 @@ st.markdown("""
     .stDownloadButton > button p,
     .stDownloadButton > button span {
         color: white !important;
-    }
-
-    .oauth-link {
-        display: block;
-        width: 100%;
-        box-sizing: border-box;
-        padding: 12px 16px;
-        text-align: center;
-        border-radius: 9px;
-        font-weight: 700;
-        text-decoration: none;
-        margin-top: 10px;
     }
 
     [data-testid="stMetric"] {
@@ -275,7 +250,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-
 logo_path = "vantage-studio-v-logo.png"
 
 if os.path.exists(logo_path):
@@ -297,167 +271,76 @@ else:
     """, unsafe_allow_html=True)
 
 
-if not SUPABASE_URL or not SUPABASE_KEY or not COOKIE_PASSWORD:
-    st.error("Supabase configuration is incomplete. Check your Streamlit Secrets.")
+if not SUPABASE_URL or not SUPABASE_SECRET_KEY:
+    st.error(
+        "Supabase configuration is incomplete. Add SUPABASE_URL and "
+        "SUPABASE_SECRET_KEY to Streamlit Secrets."
+    )
     st.stop()
-
-
-@st.cache_resource
-def get_cookie_cipher(password):
-    key = base64.urlsafe_b64encode(
-        hashlib.sha256(password.encode("utf-8")).digest()
-    )
-    return Fernet(key)
-
-
-cipher = get_cookie_cipher(COOKIE_PASSWORD)
-
-if "cookie_controller_v2" not in st.session_state:
-    st.session_state["cookie_controller_v2"] = CookieController(
-        key="vantage_receipt_cookies_v2"
-    )
-
-cookie_controller = st.session_state["cookie_controller_v2"]
-
-
-class EncryptedCookieStorage(SyncSupportedStorage):
-    def __init__(self, controller, encryption):
-        self.controller = controller
-        self.encryption = encryption
-        self.memory = {}
-
-    def cookie_name(self, key):
-        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
-        return f"{COOKIE_PREFIX}{digest}"
-
-    def safely_remove_cookie(self, name):
-        try:
-            self.controller.remove(name)
-        except KeyError:
-            pass
-
-    def get_item(self, key):
-        if key in self.memory:
-            return self.memory[key]
-
-        name = self.cookie_name(key)
-
-        try:
-            stored_value = st.context.cookies.get(name)
-        except Exception:
-            stored_value = None
-
-        if not stored_value:
-            try:
-                stored_value = self.controller.get(name)
-            except KeyError:
-                stored_value = None
-
-        if not stored_value:
-            return None
-
-        try:
-            decrypted = self.encryption.decrypt(
-                stored_value.encode("utf-8")
-            )
-            value = zlib.decompress(decrypted).decode("utf-8")
-            self.memory[key] = value
-            return value
-
-        except (
-            InvalidToken,
-            ValueError,
-            TypeError,
-            zlib.error,
-            UnicodeDecodeError
-        ):
-            self.safely_remove_cookie(name)
-            return None
-
-    def set_item(self, key, value):
-        value = str(value)
-        self.memory[key] = value
-
-        compressed = zlib.compress(value.encode("utf-8"), level=9)
-        encrypted = self.encryption.encrypt(compressed).decode("utf-8")
-
-        self.controller.set(
-            self.cookie_name(key),
-            encrypted,
-            max_age=COOKIE_MAX_AGE,
-            path="/",
-            secure=True,
-            same_site="lax"
-        )
-
-    def remove_item(self, key):
-        self.memory.pop(key, None)
-        self.safely_remove_cookie(self.cookie_name(key))
-
-
-stage = "Creating Supabase client"
 
 try:
-    if "supabase_client_v2" not in st.session_state:
-        auth_storage = EncryptedCookieStorage(
-            cookie_controller,
-            cipher
-        )
-
-        st.session_state["supabase_client_v2"] = create_client(
-            SUPABASE_URL,
-            SUPABASE_KEY,
-            options=ClientOptions(
-                auto_refresh_token=False,
-                persist_session=True,
-                storage=auth_storage,
-                flow_type="pkce"
-            )
-        )
-
-    supabase = st.session_state["supabase_client_v2"]
-
-    stage = "Restoring saved authentication session"
-    current_session = supabase.auth.get_session()
-
-    auth_error = (
-        st.query_params.get("error_description")
-        or st.query_params.get("error")
-    )
-
-    if auth_error:
-        st.session_state.pop("pending_google_oauth_url_v2", None)
-        st.error(f"Sign-in failed: {auth_error}")
-        st.query_params.clear()
-
-    auth_code = st.query_params.get("code")
-
-    if auth_code:
-        stage = "Completing sign-in"
-        supabase.auth.exchange_code_for_session(
-            {"auth_code": auth_code}
-        )
-        st.session_state.pop("pending_google_oauth_url_v2", None)
-        st.query_params.clear()
-        st.rerun()
-
-    stage = "Checking current session"
-    current_session = supabase.auth.get_session()
-
-    if current_session:
-        expires_at = getattr(current_session, "expires_at", None)
-        if expires_at and float(expires_at) <= time.time() + 60:
-            stage = "Refreshing expired authentication session"
-            refresh_response = supabase.auth.refresh_session()
-            current_session = refresh_response.session
-
+    supabase = create_client(SUPABASE_URL, SUPABASE_SECRET_KEY)
 except Exception as e:
-    st.error(f"Authentication failed during: {stage}")
-    st.code(f"{type(e).__name__}: {str(e)[:500]}")
+    st.error(f"Could not connect to Supabase: {type(e).__name__}: {str(e)[:250]}")
     st.stop()
 
 
-is_authenticated = bool(current_session)
+def get_google_user_id():
+    if not st.user.is_logged_in:
+        return None
+
+    try:
+        expires_at = int(st.user.get("exp", 0))
+        if expires_at and expires_at <= int(time.time()):
+            st.logout()
+            return None
+
+        if st.user.get("email_verified") is not True:
+            return None
+
+        subject = st.user.get("sub")
+        if not subject:
+            return None
+
+        return str(subject)
+    except Exception:
+        return None
+
+
+google_user_id = get_google_user_id()
+is_authenticated = google_user_id is not None
+
+
+def get_daily_usage(user_id):
+    response = supabase.rpc(
+        "get_google_daily_usage",
+        {
+            "p_user_id": user_id,
+            "p_app_id": APP_ID
+        }
+    ).execute()
+
+    result = response.data
+    if not result:
+        raise RuntimeError("Supabase did not return a usage result.")
+
+    return result[0] if isinstance(result, list) else result
+
+
+def consume_daily_batch(user_id):
+    response = supabase.rpc(
+        "consume_google_daily_usage",
+        {
+            "p_user_id": user_id,
+            "p_app_id": APP_ID
+        }
+    ).execute()
+
+    result = response.data
+    if not result:
+        raise RuntimeError("Supabase did not return a usage result.")
+
+    return result[0] if isinstance(result, list) else result
 
 
 if st.query_params.get("page") == "upgrade":
@@ -544,26 +427,13 @@ with st.sidebar:
     st.divider()
 
     if is_authenticated:
-        try:
-            current_user = supabase.auth.get_user()
-            if current_user and current_user.user and current_user.user.email:
-                st.caption(f"Signed in as {current_user.user.email}")
-        except Exception:
-            st.caption("Signed in")
+        st.caption(f"Signed in as {st.user.get('email', 'Google account')}")
 
         if st.button("Sign out", use_container_width=True):
-            try:
-                supabase.auth.sign_out()
-            except Exception:
-                pass
-            st.session_state.pop("supabase_client_v2", None)
-            st.session_state.pop("pending_google_oauth_url_v2", None)
-            st.session_state.pop("supabase_auth_method", None)
-            st.rerun()
+            st.logout()
 
     with st.expander("Admin Access"):
         vip_code = st.text_input("Passcode", type="password")
-
 
 is_vip = bool(VIP_PASSCODE and vip_code == VIP_PASSCODE) if "vip_code" in locals() else False
 
@@ -606,32 +476,6 @@ def to_excel_bytes(df):
     return output.getvalue()
 
 
-def get_daily_usage():
-    response = supabase.rpc(
-        "get_daily_usage",
-        {"p_app_id": "receipt"}
-    ).execute()
-
-    result = response.data
-    if not result:
-        raise RuntimeError("Supabase did not return a usage result.")
-
-    return result[0] if isinstance(result, list) else result
-
-
-def consume_daily_batch():
-    response = supabase.rpc(
-        "consume_daily_usage",
-        {"p_app_id": "receipt"}
-    ).execute()
-
-    result = response.data
-    if not result:
-        raise RuntimeError("Supabase did not return a usage result.")
-
-    return result[0] if isinstance(result, list) else result
-
-
 st.markdown("""
 <div class="app-heading">🧾 Receipt & Invoice → Excel</div>
 <div class="app-description">
@@ -645,96 +489,22 @@ if not is_authenticated and not is_vip:
     with st.container(border=True):
         st.markdown("### Save your daily usage")
         st.caption(
-            "Sign in to keep your free daily batches connected to your account."
+            "Sign in with Google to keep your free daily batches connected to your account."
         )
 
-        auth_method = st.radio(
-            "Sign-in method",
-            ["Google", "Email"],
-            horizontal=True,
-            label_visibility="collapsed",
-            key="supabase_auth_method"
+        st.button(
+            "Continue with Google",
+            type="primary",
+            use_container_width=True,
+            on_click=st.login
         )
-
-        if auth_method == "Google":
-            try:
-                oauth_url = st.session_state.get("pending_google_oauth_url_v2")
-
-                if not oauth_url:
-                    oauth_response = supabase.auth.sign_in_with_oauth(
-                        {
-                            "provider": "google",
-                            "options": {
-                                "redirect_to": APP_URL
-                            }
-                        }
-                    )
-
-                    oauth_url = getattr(oauth_response, "url", None)
-                    if not oauth_url and getattr(oauth_response, "data", None):
-                        oauth_url = getattr(oauth_response.data, "url", None)
-
-                    if not isinstance(oauth_url, str) or not oauth_url.startswith("https://"):
-                        raise RuntimeError("Supabase did not return a valid Google sign-in URL.")
-
-                    st.session_state["pending_google_oauth_url_v2"] = oauth_url
-
-                safe_oauth_url = html.escape(oauth_url, quote=True)
-                st.markdown(
-                    f'<a class="oauth-link" href="{safe_oauth_url}" target="_self">'
-                    'Continue with Google</a>',
-                    unsafe_allow_html=True
-                )
-                st.caption("Continue in this tab to finish signing in.")
-
-            except Exception as e:
-                st.error(
-                    f"Couldn't prepare Google sign-in: "
-                    f"{type(e).__name__}: {str(e)[:250]}"
-                )
-
-        else:
-            st.session_state.pop("pending_google_oauth_url_v2", None)
-
-            with st.form("email_sign_in_form"):
-                email_address = st.text_input(
-                    "Email address",
-                    placeholder="you@example.com"
-                )
-                email_submitted = st.form_submit_button(
-                    "Send sign-in link",
-                    use_container_width=True
-                )
-
-            if email_submitted:
-                if not email_address or "@" not in email_address:
-                    st.warning("Enter a valid email address.")
-                else:
-                    try:
-                        supabase.auth.sign_in_with_otp(
-                            {
-                                "email": email_address.strip(),
-                                "options": {
-                                    "email_redirect_to": APP_URL
-                                }
-                            }
-                        )
-                        st.success(
-                            "If email sign-in is available, a sign-in link will be sent. "
-                            "Open it in this same browser to finish signing in."
-                        )
-                    except Exception as e:
-                        st.error(
-                            f"Couldn't send the sign-in email: "
-                            f"{type(e).__name__}: {str(e)[:250]}"
-                        )
 
         st.caption(
             "You can upload files below. Sign-in is required only when you start an extraction."
         )
 
 elif is_authenticated:
-    st.success("You're signed in. Your daily usage is saved to your account.")
+    st.success("You're signed in. Your daily usage is saved to your Google account.")
 
 
 if is_vip:
@@ -742,7 +512,7 @@ if is_vip:
 
 elif is_authenticated:
     try:
-        usage = get_daily_usage()
+        usage = get_daily_usage(google_user_id)
         used = int(usage["used"])
         daily_limit = int(usage["daily_limit"])
         remaining = max(0, daily_limit - used)
@@ -785,8 +555,11 @@ elif is_authenticated:
         </script>
         """, height=85)
 
-    except Exception:
-        st.warning("Couldn't load your usage information. Please refresh the page.")
+    except Exception as e:
+        st.warning(
+            "Couldn't load your usage information. "
+            f"Supabase returned {type(e).__name__}: {str(e)[:180]}"
+        )
 
 
 st.divider()
@@ -868,12 +641,12 @@ if uploaded_files:
 
     if extract_clicked:
         if not is_authenticated and not is_vip:
-            st.warning("Please sign in with Google or email before starting an extraction.")
+            st.warning("Please sign in with Google before starting an extraction.")
             st.stop()
 
         if not is_vip:
             try:
-                usage_result = consume_daily_batch()
+                usage_result = consume_daily_batch(google_user_id)
                 if not usage_result["allowed"]:
                     st.warning(
                         f"You've used all {FREE_DAILY_BATCHES} free batches for today. "
@@ -882,7 +655,7 @@ if uploaded_files:
                     st.stop()
             except Exception as e:
                 st.error(
-                    f"Could not verify your daily usage with Supabase: "
+                    "Could not verify your daily usage with Supabase: "
                     f"{type(e).__name__}: {str(e)[:250]}"
                 )
                 st.stop()
