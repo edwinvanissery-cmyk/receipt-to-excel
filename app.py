@@ -613,7 +613,8 @@ if st.query_params.get("page") == "upgrade":
 
         if not checkout_url:
             try:
-                checkout_url = create_checkout_session(google_user_id)
+                with st.spinner("Loading secure Stripe Checkout..."):
+                    checkout_url = create_checkout_session(google_user_id)
                 st.session_state["receipt_checkout_url"] = checkout_url
                 st.session_state["receipt_checkout_user"] = google_user_id
 
@@ -636,6 +637,7 @@ if st.query_params.get("page") == "upgrade":
         st.query_params.clear()
         st.session_state.pop("receipt_checkout_url", None)
         st.session_state.pop("receipt_checkout_user", None)
+        st.rerun()
 
     st.stop()
 
@@ -643,6 +645,7 @@ if st.query_params.get("page") == "upgrade":
 with st.sidebar:
     if st.button("✦ Explore Receipt & Invoice Pro", use_container_width=True):
         st.query_params["page"] = "upgrade"
+        st.rerun()
 
     st.divider()
 
@@ -710,6 +713,7 @@ if st.button(
     use_container_width=True
 ):
     st.query_params["page"] = "upgrade"
+    st.rerun()
 
 
 if not is_authenticated and not is_vip:
