@@ -1278,7 +1278,7 @@ elif is_authenticated:
                 <div class="pro-status-card">
                     <div class="pro-status-left">
                         <div class="pro-status-title">
-                            ✦ VANTAGE PRO ACTIVE
+                            ✦ RECIEPT/INVOICE TO EXCEL PRO ACTIVE
                         </div>
 
                         <div class="pro-usage">
