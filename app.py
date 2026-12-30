@@ -461,6 +461,7 @@ def get_pro_entitlement(user_id):
 
 
 def create_checkout_session(user_id):
+    allow_promotion_codes=True,
     if not STRIPE_SECRET_KEY:
         raise RuntimeError("Stripe is not configured in Streamlit Secrets.")
 
