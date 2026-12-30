@@ -538,7 +538,10 @@ if not is_authenticated and not is_vip:
         st.caption("You can upload files below. Sign-in is required only when you start an extraction.")
 elif is_authenticated:
     if st.session_state.get("login_toast_user") != google_user_id:
-        st.toast("Receipt & Invoice Pro is active." if is_pro else "You're signed in. Your daily usage is saved.", icon="✦" if is_pro else "✅")
+        st.toast(
+            "Receipt & Invoice Pro is active." if is_pro else "You're signed in. Your daily usage is saved.",
+            icon="✨" if is_pro else "✅"
+        )
         st.session_state["login_toast_user"] = google_user_id
 
 if is_vip:
