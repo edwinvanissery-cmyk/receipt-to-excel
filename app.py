@@ -664,6 +664,13 @@ Upload messy receipt photos or PDF invoices and extract them into a clean,
 tax-ready Excel spreadsheet in seconds.
 </div>
 """, unsafe_allow_html=True)
+if st.button(
+    "✦ Explore Receipt & Invoice Pro — $4.99/month",
+    type="primary",
+    use_container_width=True
+):
+    st.query_params["page"] = "upgrade"
+    st.rerun()
 
 
 if not is_authenticated and not is_vip:
@@ -685,10 +692,13 @@ if not is_authenticated and not is_vip:
         )
 
 elif is_authenticated:
-    if is_pro:
-        st.success("You're signed in with Receipt & Invoice Pro.")
-    else:
-        st.success("You're signed in. Your daily usage is saved to your Google account.")
+    if st.session_state.get("login_toast_user") != google_user_id:
+        if is_pro:
+            st.toast("Signed in with Receipt & Invoice Pro.", icon="✅")
+        else:
+            st.toast("You're signed in. Your daily usage is saved.", icon="✅")
+
+        st.session_state["login_toast_user"] = google_user_id
 
 
 if is_vip:
