@@ -267,75 +267,6 @@ st.markdown("""
         border-color: #9565f5 !important;
     }
 
-    .st-key-pro-status-card {
-        background: linear-gradient(
-            115deg,
-            rgba(117, 69, 214, 0.17),
-            rgba(27, 26, 25, 0.98) 75%
-        );
-        border: 1px solid rgba(149, 101, 245, 0.48);
-        border-radius: 12px;
-        padding: 21px 20px;
-        margin: 10px 0 16px;
-    }
-
-    .st-key-pro-status-card [data-testid="stLinkButton"] a {
-        background: #211f20 !important;
-        border: 1px solid #49434d !important;
-        border-radius: 999px !important;
-        color: #b8afc4 !important;
-        padding: 0.35rem 0.8rem !important;
-        min-height: 0 !important;
-        white-space: nowrap;
-        font-size: 0.76rem !important;
-        font-weight: 650 !important;
-        box-shadow: none !important;
-        transition: 0.2s ease;
-        width: fit-content !important;
-        min-width: 0 !important;
-        display: inline-flex !important;
-    }
-
-    .st-key-pro-status-card [data-testid="stLinkButton"] {
-        display: flex;
-        justify-content: flex-end;
-    }
-
-    .st-key-pro-status-card [data-testid="stLinkButton"] a *,
-    .st-key-pro-status-card [data-testid="stLinkButton"] a p,
-    .st-key-pro-status-card [data-testid="stLinkButton"] a span {
-        color: #b8afc4 !important;
-        font-size: 0.76rem !important;
-        font-weight: 650 !important;
-    }
-
-    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover {
-        background: #29252d !important;
-        border-color: #655875 !important;
-        color: #e0d6ed !important;
-    }
-
-    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover *,
-    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover p,
-    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover span {
-        color: #e0d6ed !important;
-    }
-
-    .pro-reset-label {
-        color: #a39da8;
-        font-size: 0.72rem;
-        margin-top: 12px;
-        margin-bottom: 2px;
-        text-align: right;
-    }
-
-    .pro-reset-caption {
-        color: #827b88;
-        font-size: 0.68rem;
-        text-align: right;
-        margin-top: 1px;
-    }
-
     [data-testid="stMetric"] {
         background: #1b1a19;
         border: 1px solid var(--vantage-border);
@@ -454,15 +385,6 @@ st.markdown("""
 
         .brand-header {
             margin-bottom: 27px;
-        }
-
-        .st-key-pro-status-card [data-testid="stHorizontalBlock"] {
-            gap: 0.5rem;
-        }
-
-        .pro-reset-label,
-        .pro-reset-caption {
-            text-align: left;
         }
     }
 </style>
@@ -1200,107 +1122,225 @@ elif is_authenticated:
 
         plan_name = "Pro" if is_pro else "Free"
 
-        countdown_html = """
-        <div style="
-            color:#f4f1f8;
-            font-family:sans-serif;
-            font-size:23px;
-            font-weight:750;
-            letter-spacing:1px;
-            padding:1px 0 0 0;
-            text-align:right;
-        ">
-            <span id="vantage-countdown">Calculating...</span>
-        </div>
-
-        <script>
-        function updateCountdown() {
-            const now = new Date();
-
-            const reset = new Date(Date.UTC(
-                now.getUTCFullYear(),
-                now.getUTCMonth(),
-                now.getUTCDate() + 1,
-                0, 0, 0
-            ));
-
-            let seconds = Math.max(
-                0,
-                Math.floor((reset - now) / 1000)
-            );
-
-            const hours = Math.floor(seconds / 3600);
-            seconds %= 3600;
-
-            const minutes = Math.floor(seconds / 60);
-            seconds %= 60;
-
-            document.getElementById(
-                "vantage-countdown"
-            ).textContent =
-                String(hours).padStart(2, "0") + ":" +
-                String(minutes).padStart(2, "0") + ":" +
-                String(seconds).padStart(2, "0");
-        }
-
-        updateCountdown();
-        setInterval(updateCountdown, 1000);
-        </script>
-        """
-
         if is_pro:
-            with st.container(key="pro-status-card"):
-                status_col, manage_col = st.columns(
-                    [3.2, 1.5],
-                    vertical_alignment="center",
-                    gap="small"
-                )
+            st.components.v1.html(
+                f"""
+                <style>
+                    * {{
+                        box-sizing: border-box;
+                    }}
 
-                with status_col:
-                    st.markdown("""
-                    <div class="pro-status-title">
-                        ✦ VANTAGE PRO ACTIVE
-                    </div>
-                    """, unsafe_allow_html=True)
+                    html, body {{
+                        margin: 0;
+                        padding: 0;
+                        background: transparent;
+                        font-family: sans-serif;
+                    }}
 
-                    st.markdown(
-                        f"""
-                        <div style="
-                            color:#f4f1f8;
-                            font-size:1.15rem;
-                            font-weight:750;
-                            margin-top:7px;
-                        ">
+                    .pro-status-card {{
+                        width: 100%;
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        gap: 20px;
+                        background: linear-gradient(
+                            115deg,
+                            rgba(117, 69, 214, 0.17),
+                            rgba(27, 26, 25, 0.98) 75%
+                        );
+                        border: 1px solid rgba(149, 101, 245, 0.48);
+                        border-radius: 12px;
+                        padding: 16px 18px;
+                        color: #f4f1f8;
+                    }}
+
+                    .pro-status-left {{
+                        display: flex;
+                        flex-direction: column;
+                        align-items: flex-start;
+                        justify-content: center;
+                        min-width: 0;
+                        flex: 1;
+                    }}
+
+                    .pro-status-title {{
+                        color: #c5aaff;
+                        font-size: 0.78rem;
+                        font-weight: 800;
+                        letter-spacing: 0.8px;
+                        line-height: 1.3;
+                    }}
+
+                    .pro-usage {{
+                        color: #f4f1f8;
+                        font-size: 1.08rem;
+                        font-weight: 750;
+                        line-height: 1.35;
+                        margin-top: 5px;
+                    }}
+
+                    .pro-subtitle {{
+                        color: #b8afc4;
+                        font-size: 0.78rem;
+                        line-height: 1.4;
+                        margin-top: 4px;
+                    }}
+
+                    .pro-status-right {{
+                        display: flex;
+                        flex-direction: column;
+                        align-items: flex-end;
+                        justify-content: center;
+                        gap: 8px;
+                        flex-shrink: 0;
+                    }}
+
+                    .manage-subscription {{
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        white-space: nowrap;
+                        text-decoration: none;
+                        background: #211f20;
+                        border: 1px solid #49434d;
+                        border-radius: 999px;
+                        color: #c8bdD5;
+                        padding: 7px 12px;
+                        font-size: 0.75rem;
+                        font-weight: 650;
+                        line-height: 1.2;
+                        transition: 0.2s ease;
+                    }}
+
+                    .manage-subscription:hover {{
+                        background: #29252d;
+                        border-color: #655875;
+                        color: #e0d6ed;
+                    }}
+
+                    .pro-reset-note {{
+                        color: #a39da8;
+                        font-size: 0.69rem;
+                        line-height: 1.3;
+                        white-space: nowrap;
+                        text-align: right;
+                    }}
+
+                    #vantage-pro-countdown {{
+                        color: #d7c4ff;
+                        font-weight: 700;
+                        font-variant-numeric: tabular-nums;
+                        letter-spacing: 0.2px;
+                    }}
+
+                    @media (max-width: 560px) {{
+                        .pro-status-card {{
+                            gap: 10px;
+                            padding: 14px 12px;
+                        }}
+
+                        .pro-status-title {{
+                            font-size: 0.69rem;
+                        }}
+
+                        .pro-usage {{
+                            font-size: 0.92rem;
+                        }}
+
+                        .pro-subtitle {{
+                            font-size: 0.68rem;
+                        }}
+
+                        .pro-status-right {{
+                            gap: 7px;
+                        }}
+
+                        .manage-subscription {{
+                            padding: 6px 9px;
+                            font-size: 0.67rem;
+                        }}
+
+                        .pro-reset-note {{
+                            font-size: 0.59rem;
+                        }}
+                    }}
+                </style>
+
+                <div class="pro-status-card">
+                    <div class="pro-status-left">
+                        <div class="pro-status-title">
+                            ✦ VANTAGE PRO ACTIVE
+                        </div>
+
+                        <div class="pro-usage">
                             {used} / {daily_limit} batches used today
                         </div>
-                        <div class="pro-status-subtitle">
+
+                        <div class="pro-subtitle">
                             {remaining} daily batches remaining ·
                             Up to {PRO_FILES_PER_BATCH} files per batch
                         </div>
-                        """,
-                        unsafe_allow_html=True
-                    )
+                    </div>
 
-                with manage_col:
-                    st.link_button(
-                        "Manage Subscription",
-                        STRIPE_CUSTOMER_PORTAL_URL
-                    )
+                    <div class="pro-status-right">
+                        <a
+                            class="manage-subscription"
+                            href="{STRIPE_CUSTOMER_PORTAL_URL}"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            Manage Subscription
+                        </a>
 
-                    st.markdown(
-                        '<div class="pro-reset-label">Daily limit resets in</div>',
-                        unsafe_allow_html=True
-                    )
+                        <div class="pro-reset-note">
+                            Resets in
+                            <span id="vantage-pro-countdown">--:--:--</span>
+                            · Midnight UTC
+                        </div>
+                    </div>
+                </div>
 
-                    st.components.v1.html(
-                        countdown_html,
-                        height=38
-                    )
+                <script>
+                    function updateProCountdown() {{
+                        const now = new Date();
 
-                    st.markdown(
-                        '<div class="pro-reset-caption">Midnight UTC</div>',
-                        unsafe_allow_html=True
-                    )
+                        const reset = new Date(Date.UTC(
+                            now.getUTCFullYear(),
+                            now.getUTCMonth(),
+                            now.getUTCDate() + 1,
+                            0, 0, 0
+                        ));
+
+                        let seconds = Math.max(
+                            0,
+                            Math.floor((reset - now) / 1000)
+                        );
+
+                        const hours = Math.floor(seconds / 3600);
+                        seconds %= 3600;
+
+                        const minutes = Math.floor(seconds / 60);
+                        seconds %= 60;
+
+                        const countdown = document.getElementById(
+                            "vantage-pro-countdown"
+                        );
+
+                        if (countdown) {{
+                            countdown.textContent =
+                                String(hours).padStart(2, "0") + ":" +
+                                String(minutes).padStart(2, "0") + ":" +
+                                String(seconds).padStart(2, "0");
+                        }}
+                    }}
+
+                    updateProCountdown();
+                    setInterval(updateProCountdown, 1000);
+                </script>
+                """,
+                height=112,
+                scrolling=False
+            )
 
         else:
             st.info(
