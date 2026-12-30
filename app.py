@@ -1,10 +1,14 @@
+
 import os
 import io
 import time
 import tempfile
 import base64
+from datetime import datetime, timezone
+
 import pandas as pd
 import streamlit as st
+import stripe
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 from google import genai
@@ -20,8 +24,18 @@ VIP_PASSCODE = os.getenv("VIP_PASSCODE") or st.secrets.get("VIP_PASSCODE")
 SUPABASE_URL = st.secrets.get("SUPABASE_URL")
 SUPABASE_SECRET_KEY = st.secrets.get("SUPABASE_SECRET_KEY")
 
+STRIPE_SECRET_KEY = st.secrets.get("STRIPE_SECRET_KEY")
+STRIPE_CHECKOUT_ENABLED = st.secrets.get("STRIPE_CHECKOUT_ENABLED", False)
+
+STRIPE_PRICE_ID = "price_1Us9mHCS5OZJaAiAY5Std03y"
+
+APP_URL = "https://receipt-to-excel.streamlit.app/"
+
 FREE_DAILY_BATCHES = 2
+PRO_DAILY_BATCHES = 30
 FREE_FILES_PER_BATCH = 3
+PRO_FILES_PER_BATCH = 25
+
 APP_ID = "receipt"
 
 st.set_page_config(
@@ -393,6 +407,96 @@ def consume_daily_batch(user_id):
     return result[0] if isinstance(result, list) else result
 
 
+def get_pro_entitlement(user_id):
+    response = (
+        supabase.table("google_app_entitlements")
+        .select("subscription_status, current_period_end")
+        .eq("user_id", user_id)
+        .eq("app_id", APP_ID)
+        .limit(1)
+        .execute()
+    )
+
+    if not response.data:
+        return False
+
+    entitlement = response.data[0]
+    status = entitlement.get("subscription_status")
+
+    if status not in ("active", "trialing"):
+        return False
+
+    period_end = entitlement.get("current_period_end")
+
+    if period_end:
+        try:
+            end_date = datetime.fromisoformat(
+                period_end.replace("Z", "+00:00")
+            )
+
+            if end_date <= datetime.now(timezone.utc):
+                return False
+        except (ValueError, TypeError):
+            return False
+
+    return True
+
+
+def create_checkout_session(user_id):
+    if not STRIPE_SECRET_KEY:
+        raise RuntimeError("Stripe is not configured in Streamlit Secrets.")
+
+    stripe.api_key = STRIPE_SECRET_KEY
+
+    session = stripe.checkout.Session.create(
+        mode="subscription",
+        line_items=[
+            {
+                "price": STRIPE_PRICE_ID,
+                "quantity": 1
+            }
+        ],
+        client_reference_id=user_id,
+        metadata={
+            "user_id": user_id,
+            "app_id": APP_ID
+        },
+        subscription_data={
+            "metadata": {
+                "user_id": user_id,
+                "app_id": APP_ID
+            }
+        },
+        success_url=APP_URL + "?payment=success",
+        cancel_url=APP_URL + "?page=upgrade&payment=cancelled"
+    )
+
+    return session.url
+
+
+is_vip = False
+is_pro = False
+
+if is_authenticated:
+    try:
+        is_pro = get_pro_entitlement(google_user_id)
+    except Exception as e:
+        st.error(
+            "Couldn't verify your subscription status. "
+            f"{type(e).__name__}: {str(e)[:180]}"
+        )
+        st.stop()
+
+
+if st.query_params.get("payment") == "success":
+    st.info(
+        "Checkout completed. Your Pro access will activate after Stripe "
+        "confirms the subscription. Refresh this page in a moment."
+    )
+elif st.query_params.get("payment") == "cancelled":
+    st.info("Checkout was cancelled. No subscription was started.")
+
+
 if st.query_params.get("page") == "upgrade":
     st.markdown("""
     <div style="text-align:center;margin-top:15px;">
@@ -403,7 +507,7 @@ if st.query_params.get("page") == "upgrade":
             Receipt & Invoice → Excel Pro
         </h1>
         <p style="color:#a39da8;">
-            Take your expense management further.
+            More capacity for larger expense workflows.
         </p>
     </div>
     """, unsafe_allow_html=True)
@@ -447,20 +551,47 @@ if st.query_params.get("page") == "upgrade":
             <hr>
             <p>✦ Up to 30 batches per day</p>
             <p>✦ Up to 25 files per batch</p>
-            <p>✦ Expanded extraction capacity</p>
-            <p>✦ Advanced expense organization</p>
-            <p>✦ Additional spreadsheet tools</p>
-            <div style="margin-top:15px;color:#b99aff;font-size:12px;">
-                Planned features — not available yet.
-            </div>
+            <p>✦ Larger batch processing</p>
+            <p>✦ All spreadsheet editing and export tools</p>
         </div>
         """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
-    st.info(
-        "Pro subscriptions are not available yet. "
-        "We're preparing the payment system and additional features."
-    )
+
+    if is_pro:
+        st.success("Your Receipt & Invoice Pro subscription is active.")
+    elif not is_authenticated:
+        st.warning("Sign in with Google before subscribing.")
+        st.button(
+            "Continue with Google",
+            type="primary",
+            use_container_width=True,
+            on_click=st.login
+        )
+    elif not STRIPE_CHECKOUT_ENABLED:
+        st.info(
+            "Pro checkout is being prepared and is not accepting payments yet."
+        )
+    elif not STRIPE_SECRET_KEY:
+        st.error("Stripe is not configured. Please try again later.")
+    else:
+        if st.button(
+            "Upgrade to Pro — $4.99/month",
+            type="primary",
+            use_container_width=True
+        ):
+            try:
+                checkout_url = create_checkout_session(google_user_id)
+                st.link_button(
+                    "Continue to secure Stripe Checkout",
+                    checkout_url,
+                    use_container_width=True
+                )
+            except Exception as e:
+                st.error(
+                    "Couldn't start Stripe Checkout. "
+                    f"{type(e).__name__}: {str(e)[:200]}"
+                )
 
     if st.button("← Back to Receipt & Invoice → Excel", use_container_width=True):
         st.query_params.clear()
@@ -554,7 +685,10 @@ if not is_authenticated and not is_vip:
         )
 
 elif is_authenticated:
-    st.success("You're signed in. Your daily usage is saved to your Google account.")
+    if is_pro:
+        st.success("You're signed in with Receipt & Invoice Pro.")
+    else:
+        st.success("You're signed in. Your daily usage is saved to your Google account.")
 
 
 if is_vip:
@@ -567,9 +701,11 @@ elif is_authenticated:
         daily_limit = int(usage["daily_limit"])
         remaining = max(0, daily_limit - used)
 
-        st.info(f"⚡ **Free plan:** {used}/{daily_limit} batches used today")
+        plan_name = "Pro" if is_pro else "Free"
+        st.info(f"⚡ **{plan_name} plan:** {used}/{daily_limit} batches used today")
+
         st.progress(
-            min(used / daily_limit, 1.0),
+            min(used / daily_limit, 1.0) if daily_limit else 0,
             text=f"{remaining} of {daily_limit} daily batches remaining"
         )
 
@@ -614,7 +750,15 @@ elif is_authenticated:
 
 st.divider()
 st.markdown("### Upload receipts and invoices")
-st.caption("Upload up to 3 files per free batch. You can edit the extracted spreadsheet before downloading.")
+
+current_file_limit = (
+    PRO_FILES_PER_BATCH if is_pro else FREE_FILES_PER_BATCH
+)
+
+st.caption(
+    f"Upload up to {current_file_limit} files per batch on your "
+    f"{'Pro' if is_pro else 'Free'} plan."
+)
 
 uploaded_files = st.file_uploader(
     "Drop receipts or invoices (PDF, PNG, JPG)",
@@ -628,10 +772,11 @@ if uploaded_files:
         st.error("Missing GEMINI_API_KEY! Add it to your .env file or Streamlit Secrets.")
         st.stop()
 
-    if not is_vip and len(uploaded_files) > FREE_FILES_PER_BATCH:
+    if not is_vip and len(uploaded_files) > current_file_limit:
         st.warning(
-            f"Free users can upload up to {FREE_FILES_PER_BATCH} files per batch. "
-            "Remove some files or explore Pro for larger batches."
+            f"Your {'Pro' if is_pro else 'Free'} plan allows up to "
+            f"{current_file_limit} files per batch. "
+            "Remove some files or explore Pro for a larger batch."
         )
         st.stop()
 
@@ -697,12 +842,16 @@ if uploaded_files:
         if not is_vip:
             try:
                 usage_result = consume_daily_batch(google_user_id)
+
                 if not usage_result["allowed"]:
+                    current_limit = int(usage_result["daily_limit"])
                     st.warning(
-                        f"You've used all {FREE_DAILY_BATCHES} free batches for today. "
+                        f"You've used all {current_limit} "
+                        f"{'Pro' if is_pro else 'Free'} batches for today. "
                         "Your limit resets at midnight UTC."
                     )
                     st.stop()
+
             except Exception as e:
                 st.error(
                     "Could not verify your daily usage with Supabase: "
