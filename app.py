@@ -68,6 +68,37 @@ st.markdown("""
     .upgrade-card.pro { border-color: #9565f5; background: linear-gradient(145deg, #211b30, #1b1a19); }
     .upgrade-price { font-size: 2rem; font-weight: 800; color: #f4f1f8; margin: 8px 0 15px; }
     .upgrade-muted { color: #a39da8; font-size: 0.88rem; line-height: 1.6; }
+    .pro-status-card {
+        background: linear-gradient(115deg, rgba(117, 69, 214, 0.17), rgba(27, 26, 25, 0.98) 75%);
+        border: 1px solid rgba(149, 101, 245, 0.48);
+        border-radius: 12px;
+        padding: 15px 17px;
+        margin: 10px 0 16px;
+    }
+    .pro-status-title {
+        color: #c5aaff;
+        font-size: 0.78rem;
+        font-weight: 800;
+        letter-spacing: 0.8px;
+    }
+    .pro-status-subtitle {
+        color: #b8afc4;
+        font-size: 0.85rem;
+        margin-top: 5px;
+    }
+    .pro-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(149, 101, 245, 0.13);
+        border: 1px solid rgba(149, 101, 245, 0.55);
+        color: #c5aaff;
+        border-radius: 999px;
+        padding: 7px 12px;
+        font-size: 0.78rem;
+        font-weight: 750;
+        letter-spacing: 0.35px;
+    }
     [data-testid="stFileUploader"] { background: #1b1a19; border: 1px solid #3a343e; border-radius: 13px; padding: 12px; }
     [data-testid="stFileUploader"]:hover { border-color: var(--vantage-purple); }
     [data-testid="stFileUploaderDropzone"] { background: #211f20; border: 1px dashed #51445e; border-radius: 10px; }
@@ -402,7 +433,13 @@ if st.query_params.get("page") == "upgrade":
     st.markdown("<br>", unsafe_allow_html=True)
 
     if is_pro:
-        st.success("Your Receipt & Invoice Pro subscription is active.")
+        st.markdown("""
+        <div class="pro-status-card">
+            <div class="pro-status-title">✦ PRO ACTIVE</div>
+            <div style="color:#f4f1f8;font-weight:700;margin-top:5px;">You're all set.</div>
+            <div class="pro-status-subtitle">Your Receipt & Invoice Pro subscription is active.</div>
+        </div>
+        """, unsafe_allow_html=True)
     elif not is_authenticated:
         st.warning("Sign in with Google before subscribing.")
         st.button("Continue with Google", type="primary", use_container_width=True, on_click=st.login)
@@ -439,9 +476,12 @@ if st.query_params.get("page") == "upgrade":
 
 
 with st.sidebar:
-    if st.button("✦ Explore Receipt & Invoice Pro", use_container_width=True):
+    if is_pro:
+        st.markdown('<div class="pro-badge">✦ PRO ACTIVE</div>', unsafe_allow_html=True)
+    elif st.button("✦ Explore Receipt & Invoice Pro", use_container_width=True):
         st.query_params["page"] = "upgrade"
         st.rerun()
+
     st.divider()
     if is_authenticated:
         st.caption(f"Signed in as {st.user.get('email', 'Google account')}")
@@ -482,9 +522,13 @@ tax-ready Excel spreadsheet in seconds.
 </div>
 """, unsafe_allow_html=True)
 
-if st.button("✦ Explore Receipt & Invoice Pro — $4.99/month", type="primary", use_container_width=True):
-    st.query_params["page"] = "upgrade"
-    st.rerun()
+if is_pro:
+    st.markdown('<div class="pro-badge">✦ RECEIPT & INVOICE PRO ACTIVE</div>', unsafe_allow_html=True)
+    st.markdown("")
+else:
+    if st.button("✦ Explore Receipt & Invoice Pro — $4.99/month", type="primary", use_container_width=True):
+        st.query_params["page"] = "upgrade"
+        st.rerun()
 
 if not is_authenticated and not is_vip:
     with st.container(border=True, key="login-card"):
@@ -494,7 +538,7 @@ if not is_authenticated and not is_vip:
         st.caption("You can upload files below. Sign-in is required only when you start an extraction.")
 elif is_authenticated:
     if st.session_state.get("login_toast_user") != google_user_id:
-        st.toast("Signed in with Receipt & Invoice Pro." if is_pro else "You're signed in. Your daily usage is saved.", icon="✅")
+        st.toast("Receipt & Invoice Pro is active." if is_pro else "You're signed in. Your daily usage is saved.", icon="✦" if is_pro else "✅")
         st.session_state["login_toast_user"] = google_user_id
 
 if is_vip:
@@ -506,10 +550,26 @@ elif is_authenticated:
         daily_limit = int(usage["daily_limit"])
         remaining = max(0, daily_limit - used)
         plan_name = "Pro" if is_pro else "Free"
-        st.info(f"⚡ **{plan_name} plan:** {used}/{daily_limit} batches used today")
-        st.progress(min(used / daily_limit, 1.0) if daily_limit else 0, text=f"{remaining} of {daily_limit} daily batches remaining")
+
+        if is_pro:
+            st.markdown(f"""
+            <div class="pro-status-card">
+                <div class="pro-status-title">✦ VANTAGE PRO ACTIVE</div>
+                <div style="color:#f4f1f8;font-size:1.15rem;font-weight:750;margin-top:6px;">
+                    {used} / {daily_limit} batches used today
+                </div>
+                <div class="pro-status-subtitle">
+                    {remaining} daily batches remaining · Up to {PRO_FILES_PER_BATCH} files per batch
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+        else:
+            st.info(f"⚡ **{plan_name} plan:** {used}/{daily_limit} batches used today")
+            st.progress(min(used / daily_limit, 1.0) if daily_limit else 0, text=f"{remaining} of {daily_limit} daily batches remaining")
+
         if remaining == 0:
             st.warning("You've reached today's batch limit.")
+
         st.markdown("**⏳ Daily limit resets in**")
         st.components.v1.html("""
         <div style="color:#f4f1f8;font-family:sans-serif;font-size:25px;font-weight:750;letter-spacing:1px;padding:2px 0 8px 0;">
