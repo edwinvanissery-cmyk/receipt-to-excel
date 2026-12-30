@@ -582,11 +582,18 @@ if st.query_params.get("page") == "upgrade":
         ):
             try:
                 checkout_url = create_checkout_session(google_user_id)
+
+                st.markdown(
+                    f'<meta http-equiv="refresh" content="0;url={checkout_url}">',
+                    unsafe_allow_html=True
+                )
+
                 st.link_button(
-                    "Continue to secure Stripe Checkout",
+                    "Opening secure Stripe Checkout...",
                     checkout_url,
                     use_container_width=True
                 )
+
             except Exception as e:
                 st.error(
                     "Couldn't start Stripe Checkout. "
