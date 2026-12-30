@@ -553,7 +553,7 @@ def sync_checkout_session(session_id, signed_in_user_id):
     session = stripe.checkout.Session.retrieve(
         session_id,
         expand=["subscription", "line_items"]
-    )
+    ).to_dict()
 
     session_metadata = session.get("metadata") or {}
     session_user_id = session.get("client_reference_id")
@@ -596,7 +596,7 @@ def sync_checkout_session(session_id, signed_in_user_id):
         else str(subscription_value)
     )
 
-    subscription = stripe.Subscription.retrieve(subscription_id)
+    subscription = stripe.Subscription.retrieve(subscription_id).to_dict()
 
     subscription_metadata = subscription.get("metadata") or {}
 
