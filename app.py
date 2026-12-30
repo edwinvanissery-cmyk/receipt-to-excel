@@ -267,7 +267,6 @@ st.markdown("""
         border-color: #9565f5 !important;
     }
 
-    /* Subtle subscription button inside the Pro status card */
     .st-key-pro-status-card {
         background: linear-gradient(
             115deg,
@@ -276,7 +275,7 @@ st.markdown("""
         );
         border: 1px solid rgba(149, 101, 245, 0.48);
         border-radius: 12px;
-        padding: 15px 17px;
+        padding: 21px 20px;
         margin: 10px 0 16px;
     }
 
@@ -292,6 +291,14 @@ st.markdown("""
         font-weight: 650 !important;
         box-shadow: none !important;
         transition: 0.2s ease;
+        width: fit-content !important;
+        min-width: 0 !important;
+        display: inline-flex !important;
+    }
+
+    .st-key-pro-status-card [data-testid="stLinkButton"] {
+        display: flex;
+        justify-content: flex-end;
     }
 
     .st-key-pro-status-card [data-testid="stLinkButton"] a *,
@@ -312,6 +319,21 @@ st.markdown("""
     .st-key-pro-status-card [data-testid="stLinkButton"] a:hover p,
     .st-key-pro-status-card [data-testid="stLinkButton"] a:hover span {
         color: #e0d6ed !important;
+    }
+
+    .pro-reset-label {
+        color: #a39da8;
+        font-size: 0.72rem;
+        margin-top: 12px;
+        margin-bottom: 2px;
+        text-align: right;
+    }
+
+    .pro-reset-caption {
+        color: #827b88;
+        font-size: 0.68rem;
+        text-align: right;
+        margin-top: 1px;
     }
 
     [data-testid="stMetric"] {
@@ -436,6 +458,11 @@ st.markdown("""
 
         .st-key-pro-status-card [data-testid="stHorizontalBlock"] {
             gap: 0.5rem;
+        }
+
+        .pro-reset-label,
+        .pro-reset-caption {
+            text-align: left;
         }
     }
 </style>
@@ -1173,84 +1200,17 @@ elif is_authenticated:
 
         plan_name = "Pro" if is_pro else "Free"
 
-        if is_pro:
-            with st.container(key="pro-status-card"):
-                status_col, manage_col = st.columns(
-                    [3.2, 1.5],
-                    vertical_alignment="center",
-                    gap="small"
-                )
-
-                with status_col:
-                    st.markdown("""
-                    <div class="pro-status-title">
-                        ✦ VANTAGE PRO ACTIVE
-                    </div>
-                    """, unsafe_allow_html=True)
-
-                    st.markdown(
-                        f"""
-                        <div style="
-                            color:#f4f1f8;
-                            font-size:1.15rem;
-                            font-weight:750;
-                            margin-top:6px;
-                        ">
-                            {used} / {daily_limit} batches used today
-                        </div>
-                        <div class="pro-status-subtitle">
-                            {remaining} daily batches remaining ·
-                            Up to {PRO_FILES_PER_BATCH} files per batch
-                        </div>
-                        """,
-                        unsafe_allow_html=True
-                    )
-
-                with manage_col:
-                    st.link_button(
-                        "Manage Subscription",
-                        STRIPE_CUSTOMER_PORTAL_URL
-                    )
-
-        else:
-            st.info(
-                f"⚡ **{plan_name} plan:** "
-                f"{used}/{daily_limit} batches used today"
-            )
-
-            st.progress(
-                min(used / daily_limit, 1.0)
-                if daily_limit
-                else 0,
-                text=(
-                    f"{remaining} of {daily_limit} "
-                    "daily batches remaining"
-                )
-            )
-
-        if remaining == 0:
-            st.warning("You've reached today's batch limit.")
-
-        st.markdown("**⏳ Daily limit resets in**")
-
-        st.components.v1.html("""
+        countdown_html = """
         <div style="
             color:#f4f1f8;
             font-family:sans-serif;
-            font-size:25px;
+            font-size:23px;
             font-weight:750;
             letter-spacing:1px;
-            padding:2px 0 8px 0;
+            padding:1px 0 0 0;
+            text-align:right;
         ">
             <span id="vantage-countdown">Calculating...</span>
-        </div>
-
-        <div style="
-            color:#a39da8;
-            font-family:sans-serif;
-            font-size:12px;
-        ">
-            Resets at midnight UTC
         </div>
 
         <script>
@@ -1286,7 +1246,137 @@ elif is_authenticated:
         updateCountdown();
         setInterval(updateCountdown, 1000);
         </script>
-        """, height=85)
+        """
+
+        if is_pro:
+            with st.container(key="pro-status-card"):
+                status_col, manage_col = st.columns(
+                    [3.2, 1.5],
+                    vertical_alignment="center",
+                    gap="small"
+                )
+
+                with status_col:
+                    st.markdown("""
+                    <div class="pro-status-title">
+                        ✦ VANTAGE PRO ACTIVE
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                    st.markdown(
+                        f"""
+                        <div style="
+                            color:#f4f1f8;
+                            font-size:1.15rem;
+                            font-weight:750;
+                            margin-top:7px;
+                        ">
+                            {used} / {daily_limit} batches used today
+                        </div>
+                        <div class="pro-status-subtitle">
+                            {remaining} daily batches remaining ·
+                            Up to {PRO_FILES_PER_BATCH} files per batch
+                        </div>
+                        """,
+                        unsafe_allow_html=True
+                    )
+
+                with manage_col:
+                    st.link_button(
+                        "Manage Subscription",
+                        STRIPE_CUSTOMER_PORTAL_URL
+                    )
+
+                    st.markdown(
+                        '<div class="pro-reset-label">Daily limit resets in</div>',
+                        unsafe_allow_html=True
+                    )
+
+                    st.components.v1.html(
+                        countdown_html,
+                        height=38
+                    )
+
+                    st.markdown(
+                        '<div class="pro-reset-caption">Midnight UTC</div>',
+                        unsafe_allow_html=True
+                    )
+
+        else:
+            st.info(
+                f"⚡ **{plan_name} plan:** "
+                f"{used}/{daily_limit} batches used today"
+            )
+
+            st.progress(
+                min(used / daily_limit, 1.0)
+                if daily_limit
+                else 0,
+                text=(
+                    f"{remaining} of {daily_limit} "
+                    "daily batches remaining"
+                )
+            )
+
+            st.markdown("**⏳ Daily limit resets in**")
+
+            st.components.v1.html("""
+            <div style="
+                color:#f4f1f8;
+                font-family:sans-serif;
+                font-size:25px;
+                font-weight:750;
+                letter-spacing:1px;
+                padding:2px 0 8px 0;
+            ">
+                <span id="vantage-countdown">Calculating...</span>
+            </div>
+
+            <div style="
+                color:#a39da8;
+                font-family:sans-serif;
+                font-size:12px;
+            ">
+                Resets at midnight UTC
+            </div>
+
+            <script>
+            function updateCountdown() {
+                const now = new Date();
+
+                const reset = new Date(Date.UTC(
+                    now.getUTCFullYear(),
+                    now.getUTCMonth(),
+                    now.getUTCDate() + 1,
+                    0, 0, 0
+                ));
+
+                let seconds = Math.max(
+                    0,
+                    Math.floor((reset - now) / 1000)
+                );
+
+                const hours = Math.floor(seconds / 3600);
+                seconds %= 3600;
+
+                const minutes = Math.floor(seconds / 60);
+                seconds %= 60;
+
+                document.getElementById(
+                    "vantage-countdown"
+                ).textContent =
+                    String(hours).padStart(2, "0") + ":" +
+                    String(minutes).padStart(2, "0") + ":" +
+                    String(seconds).padStart(2, "0");
+            }
+
+            updateCountdown();
+            setInterval(updateCountdown, 1000);
+            </script>
+            """, height=85)
+
+        if remaining == 0:
+            st.warning("You've reached today's batch limit.")
 
     except Exception as e:
         st.warning(
