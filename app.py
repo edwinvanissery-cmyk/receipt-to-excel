@@ -36,6 +36,9 @@ PRO_DAILY_BATCHES = 30
 FREE_FILES_PER_BATCH = 3
 PRO_FILES_PER_BATCH = 25
 
+MAX_FILE_SIZE_MB = 10
+MAX_BATCH_SIZE_MB = 50
+
 APP_ID = "receipt"
 
 st.set_page_config(
@@ -481,31 +484,37 @@ def consume_daily_batch(user_id):
 
 
 def stripe_period_end(subscription):
-    period_end = getattr(subscription, "current_period_end", None)
+    if hasattr(subscription, "to_dict"):
+        subscription = subscription.to_dict()
+
+    if not isinstance(subscription, dict):
+        return None
+
+    period_end = subscription.get("current_period_end")
 
     if not period_end:
-        items = getattr(
-            getattr(subscription, "items", None),
-            "data",
-            []
-        ) or []
+        items = (
+            subscription.get("items") or {}
+        ).get("data") or []
 
         item_ends = [
-            getattr(item, "current_period_end", None)
+            item.get("current_period_end")
             for item in items
-            if getattr(item, "current_period_end", None)
+            if isinstance(item, dict) and item.get("current_period_end")
         ]
 
         period_end = max(item_ends) if item_ends else None
 
-    return (
-        datetime.fromtimestamp(
-            period_end,
+    if not period_end:
+        return None
+
+    try:
+        return datetime.fromtimestamp(
+            int(period_end),
             tz=timezone.utc
         ).isoformat()
-        if period_end
-        else None
-    )
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 def get_pro_entitlement(user_id):
@@ -537,7 +546,7 @@ def get_pro_entitlement(user_id):
             if end_date <= datetime.now(timezone.utc):
                 return False
 
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, AttributeError):
             return False
 
     return True
@@ -593,7 +602,7 @@ def sync_checkout_session(session_id, signed_in_user_id):
 
     subscription_id = (
         subscription_value.get("id")
-        if hasattr(subscription_value, "get")
+        if isinstance(subscription_value, dict)
         else str(subscription_value)
     )
 
@@ -640,7 +649,7 @@ def sync_checkout_session(session_id, signed_in_user_id):
 
     customer_id = (
         customer_value.get("id")
-        if hasattr(customer_value, "get")
+        if isinstance(customer_value, dict)
         else customer_value
     )
 
@@ -1204,7 +1213,7 @@ elif is_authenticated:
                         background: #211f20;
                         border: 1px solid #49434d;
                         border-radius: 999px;
-                        color: #c8bdD5;
+                        color: #c8bdd5;
                         padding: 7px 12px;
                         font-size: 0.75rem;
                         font-weight: 650;
@@ -1435,17 +1444,31 @@ current_file_limit = (
 
 st.caption(
     f"Upload up to {current_file_limit} files per batch "
-    f"on your {'Pro' if is_pro else 'Free'} plan."
+    f"on your {'Pro' if is_pro else 'Free'} plan. "
+    f"Maximum {MAX_FILE_SIZE_MB} MB per file."
 )
 
 uploaded_files = st.file_uploader(
     "Drop receipts or invoices (PDF, PNG, JPG)",
     type=["pdf", "png", "jpg", "jpeg"],
-    accept_multiple_files=True
+    accept_multiple_files=True,
+    max_upload_size=MAX_FILE_SIZE_MB
 )
 
 
 if uploaded_files:
+    total_upload_bytes = sum(file.size for file in uploaded_files)
+    max_batch_bytes = MAX_BATCH_SIZE_MB * 1024 * 1024
+
+    if total_upload_bytes > max_batch_bytes:
+        st.error(
+            f"Your selected files total "
+            f"{total_upload_bytes / (1024 * 1024):.1f} MB. "
+            f"The maximum combined batch size is {MAX_BATCH_SIZE_MB} MB. "
+            "Remove some files and try again."
+        )
+        st.stop()
+
     if not API_KEY:
         st.error(
             "Missing GEMINI_API_KEY! "
@@ -1469,7 +1492,6 @@ if uploaded_files:
             [1.6, 1.5, 0.35],
             gap="small"
         )
-
     else:
         col_gen = st.container()
 
@@ -1492,7 +1514,6 @@ if uploaded_files:
                 "application/vnd.openxmlformats-officedocument."
                 "spreadsheetml.sheet"
             )
-
         else:
             file_bytes = df.to_csv(index=False).encode("utf-8")
             file_ext = "csv"
