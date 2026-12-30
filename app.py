@@ -1,3 +1,4 @@
+
 import os
 import io
 import time
@@ -266,6 +267,53 @@ st.markdown("""
         border-color: #9565f5 !important;
     }
 
+    /* Subtle subscription button inside the Pro status card */
+    .st-key-pro-status-card {
+        background: linear-gradient(
+            115deg,
+            rgba(117, 69, 214, 0.17),
+            rgba(27, 26, 25, 0.98) 75%
+        );
+        border: 1px solid rgba(149, 101, 245, 0.48);
+        border-radius: 12px;
+        padding: 15px 17px;
+        margin: 10px 0 16px;
+    }
+
+    .st-key-pro-status-card [data-testid="stLinkButton"] a {
+        background: #211f20 !important;
+        border: 1px solid #49434d !important;
+        border-radius: 999px !important;
+        color: #b8afc4 !important;
+        padding: 0.35rem 0.8rem !important;
+        min-height: 0 !important;
+        white-space: nowrap;
+        font-size: 0.76rem !important;
+        font-weight: 650 !important;
+        box-shadow: none !important;
+        transition: 0.2s ease;
+    }
+
+    .st-key-pro-status-card [data-testid="stLinkButton"] a *,
+    .st-key-pro-status-card [data-testid="stLinkButton"] a p,
+    .st-key-pro-status-card [data-testid="stLinkButton"] a span {
+        color: #b8afc4 !important;
+        font-size: 0.76rem !important;
+        font-weight: 650 !important;
+    }
+
+    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover {
+        background: #29252d !important;
+        border-color: #655875 !important;
+        color: #e0d6ed !important;
+    }
+
+    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover *,
+    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover p,
+    .st-key-pro-status-card [data-testid="stLinkButton"] a:hover span {
+        color: #e0d6ed !important;
+    }
+
     [data-testid="stMetric"] {
         background: #1b1a19;
         border: 1px solid var(--vantage-border);
@@ -384,6 +432,10 @@ st.markdown("""
 
         .brand-header {
             margin-bottom: 27px;
+        }
+
+        .st-key-pro-status-card [data-testid="stHorizontalBlock"] {
+            gap: 0.5rem;
         }
     }
 </style>
@@ -596,7 +648,9 @@ def sync_checkout_session(session_id, signed_in_user_id):
         else str(subscription_value)
     )
 
-    subscription = stripe.Subscription.retrieve(subscription_id).to_dict()
+    subscription = stripe.Subscription.retrieve(
+        subscription_id
+    ).to_dict()
 
     subscription_metadata = subscription.get("metadata") or {}
 
@@ -1050,28 +1104,6 @@ def to_excel_bytes(df):
     return output.getvalue()
 
 
-if is_pro:
-    badge_col, manage_col = st.columns(
-        [1.5, 1],
-        vertical_alignment="center"
-    )
-
-    with badge_col:
-        st.markdown(
-            '<div class="pro-badge">✦ RECEIPT & INVOICE PRO ACTIVE</div>',
-            unsafe_allow_html=True
-        )
-
-    with manage_col:
-        st.link_button(
-            "Manage Subscription",
-            STRIPE_CUSTOMER_PORTAL_URL,
-            use_container_width=True
-        )
-
-    st.markdown("")
-
-
 st.markdown("""
 <div class="app-heading">
     🧾 Receipt & Invoice → Excel
@@ -1142,25 +1174,43 @@ elif is_authenticated:
         plan_name = "Pro" if is_pro else "Free"
 
         if is_pro:
-            st.markdown(f"""
-            <div class="pro-status-card">
-                <div class="pro-status-title">
-                    ✦ VANTAGE PRO ACTIVE
-                </div>
-                <div style="
-                    color:#f4f1f8;
-                    font-size:1.15rem;
-                    font-weight:750;
-                    margin-top:6px;
-                ">
-                    {used} / {daily_limit} batches used today
-                </div>
-                <div class="pro-status-subtitle">
-                    {remaining} daily batches remaining ·
-                    Up to {PRO_FILES_PER_BATCH} files per batch
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+            with st.container(key="pro-status-card"):
+                status_col, manage_col = st.columns(
+                    [3.2, 1.5],
+                    vertical_alignment="center",
+                    gap="small"
+                )
+
+                with status_col:
+                    st.markdown("""
+                    <div class="pro-status-title">
+                        ✦ VANTAGE PRO ACTIVE
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                    st.markdown(
+                        f"""
+                        <div style="
+                            color:#f4f1f8;
+                            font-size:1.15rem;
+                            font-weight:750;
+                            margin-top:6px;
+                        ">
+                            {used} / {daily_limit} batches used today
+                        </div>
+                        <div class="pro-status-subtitle">
+                            {remaining} daily batches remaining ·
+                            Up to {PRO_FILES_PER_BATCH} files per batch
+                        </div>
+                        """,
+                        unsafe_allow_html=True
+                    )
+
+                with manage_col:
+                    st.link_button(
+                        "Manage Subscription",
+                        STRIPE_CUSTOMER_PORTAL_URL
+                    )
 
         else:
             st.info(
