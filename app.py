@@ -1,4 +1,3 @@
-
 import os
 import io
 import time
@@ -28,7 +27,6 @@ STRIPE_SECRET_KEY = st.secrets.get("STRIPE_SECRET_KEY")
 STRIPE_CHECKOUT_ENABLED = st.secrets.get("STRIPE_CHECKOUT_ENABLED", False)
 
 STRIPE_PRICE_ID = "price_1Us9mHCS5OZJaAiAY5Std03y"
-
 APP_URL = "https://receipt-to-excel.streamlit.app/"
 
 FREE_DAILY_BATCHES = 2
@@ -471,6 +469,9 @@ def create_checkout_session(user_id):
         cancel_url=APP_URL + "?page=upgrade&payment=cancelled"
     )
 
+    if not session.url:
+        raise RuntimeError("Stripe did not return a Checkout URL.")
+
     return session.url
 
 
@@ -488,13 +489,19 @@ if is_authenticated:
         st.stop()
 
 
-if st.query_params.get("payment") == "success":
+payment_status = st.query_params.get("payment")
+
+if payment_status == "cancelled":
+    st.session_state.pop("receipt_checkout_url", None)
+    st.session_state.pop("receipt_checkout_user", None)
+    st.info("Checkout was cancelled. No subscription was started.")
+elif payment_status == "success":
+    st.session_state.pop("receipt_checkout_url", None)
+    st.session_state.pop("receipt_checkout_user", None)
     st.info(
         "Checkout completed. Your Pro access will activate after Stripe "
         "confirms the subscription. Refresh this page in a moment."
     )
-elif st.query_params.get("payment") == "cancelled":
-    st.info("Checkout was cancelled. No subscription was started.")
 
 
 if st.query_params.get("page") == "upgrade":
@@ -574,29 +581,43 @@ if st.query_params.get("page") == "upgrade":
         )
     elif not STRIPE_SECRET_KEY:
         st.error("Stripe is not configured. Please try again later.")
+    elif payment_status == "success":
+        st.info("We're waiting for Stripe to confirm your subscription.")
     else:
-        if st.button(
-            "Upgrade to Pro — $4.99/month",
-            type="primary",
-            use_container_width=True
-        ):
+        checkout_user = st.session_state.get("receipt_checkout_user")
+        checkout_url = st.session_state.get("receipt_checkout_url")
+
+        if checkout_user != google_user_id:
+            checkout_url = None
+            st.session_state.pop("receipt_checkout_url", None)
+
+        if not checkout_url:
             try:
-                with st.spinner("Redirecting to Checkout..."):
+                with st.spinner("Preparing secure Stripe Checkout..."):
                     checkout_url = create_checkout_session(google_user_id)
 
-                    st.markdown(
-                        f'<meta http-equiv="refresh" content="0;url={checkout_url}">',
-                        unsafe_allow_html=True
-                    )
+                st.session_state["receipt_checkout_url"] = checkout_url
+                st.session_state["receipt_checkout_user"] = google_user_id
 
             except Exception as e:
                 st.error(
-                    "Couldn't start Stripe Checkout. "
+                    "Couldn't prepare Stripe Checkout. "
                     f"{type(e).__name__}: {str(e)[:200]}"
                 )
+                checkout_url = None
+
+        if checkout_url:
+            st.link_button(
+                "Upgrade to Pro — $4.99/month",
+                checkout_url,
+                type="primary",
+                use_container_width=True
+            )
 
     if st.button("← Back to Receipt & Invoice → Excel", use_container_width=True):
         st.query_params.clear()
+        st.session_state.pop("receipt_checkout_url", None)
+        st.session_state.pop("receipt_checkout_user", None)
         st.rerun()
 
     st.stop()
@@ -666,6 +687,7 @@ Upload messy receipt photos or PDF invoices and extract them into a clean,
 tax-ready Excel spreadsheet in seconds.
 </div>
 """, unsafe_allow_html=True)
+
 if st.button(
     "✦ Explore Receipt & Invoice Pro — $4.99/month",
     type="primary",
