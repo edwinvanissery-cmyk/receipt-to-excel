@@ -148,6 +148,7 @@ st.markdown("""
         line-height: 1.5;
         text-align: center;
         margin-top: 10px;
+        margin-bottom: 12px;
     }
 
     .pro-status-card {
@@ -766,11 +767,6 @@ elif payment_status == "success":
             "account used before checkout to verify and activate Pro."
         )
 
-    elif is_pro:
-        st.success(
-            "Your Receipt & Invoice Pro subscription is active."
-        )
-
     elif sync_error:
         st.error(
             "Stripe checkout returned, but Pro could not be verified: "
@@ -782,14 +778,14 @@ elif payment_status == "success":
             "and webhook delivery before retrying."
         )
 
-    elif checkout_session_id:
+    elif checkout_session_id and not is_pro:
         st.warning(
             "Stripe returned the session, but the entitlement has not "
             "yet been confirmed. Keep this page open and check the "
             "subscription status."
         )
 
-    else:
+    elif not checkout_session_id and not is_pro:
         st.warning(
             "The Checkout Session ID is missing. Your subscription "
             "may still be recoverable through the Stripe webhook."
@@ -861,7 +857,13 @@ if st.query_params.get("page") == "upgrade":
         </div>
         """, unsafe_allow_html=True)
 
-    st.markdown("<br>", unsafe_allow_html=True)
+    st.markdown("""
+    <div class="subscription-note">
+        Renews monthly until canceled. Cancel anytime; access
+        continues through the end of your billing period.
+        Refunds are subject to our refund policy and applicable law.
+    </div>
+    """, unsafe_allow_html=True)
 
     if is_pro:
         st.markdown("""
@@ -947,14 +949,6 @@ if st.query_params.get("page") == "upgrade":
                 use_container_width=True
             )
 
-            st.markdown("""
-            <div class="subscription-note">
-                Renews monthly until canceled. Cancel anytime; access
-                continues through the end of your billing period.
-                Refunds are subject to our refund policy and applicable law.
-            </div>
-            """, unsafe_allow_html=True)
-
     if st.button(
         "← Back to Receipt & Invoice → Excel",
         use_container_width=True
@@ -972,12 +966,6 @@ with st.sidebar:
         st.markdown(
             '<div class="pro-badge">✦ PRO ACTIVE</div>',
             unsafe_allow_html=True
-        )
-
-        st.link_button(
-            "Manage Subscription",
-            STRIPE_CUSTOMER_PORTAL_URL,
-            use_container_width=True
         )
 
     elif st.button(
@@ -1062,6 +1050,28 @@ def to_excel_bytes(df):
     return output.getvalue()
 
 
+if is_pro:
+    badge_col, manage_col = st.columns(
+        [1.5, 1],
+        vertical_alignment="center"
+    )
+
+    with badge_col:
+        st.markdown(
+            '<div class="pro-badge">✦ RECEIPT & INVOICE PRO ACTIVE</div>',
+            unsafe_allow_html=True
+        )
+
+    with manage_col:
+        st.link_button(
+            "Manage Subscription",
+            STRIPE_CUSTOMER_PORTAL_URL,
+            use_container_width=True
+        )
+
+    st.markdown("")
+
+
 st.markdown("""
 <div class="app-heading">
     🧾 Receipt & Invoice → Excel
@@ -1073,14 +1083,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-if is_pro:
-    st.markdown(
-        '<div class="pro-badge">✦ RECEIPT & INVOICE PRO ACTIVE</div>',
-        unsafe_allow_html=True
-    )
-    st.markdown("")
-
-else:
+if not is_pro:
     if st.button(
         "✦ Explore Receipt & Invoice Pro — $4.99/month",
         type="primary",
