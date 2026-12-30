@@ -197,6 +197,26 @@ st.markdown("""
         color: white !important;
     }
 
+    [data-testid="stLinkButton"] a,
+    [data-testid="stLinkButton"] a *,
+    [data-testid="stLinkButton"] a p,
+    [data-testid="stLinkButton"] a span {
+        color: #ffffff !important;
+        opacity: 1 !important;
+        filter: none !important;
+        font-weight: 700 !important;
+    }
+
+    [data-testid="stLinkButton"] a {
+        background: #7545d6 !important;
+        border-color: #7545d6 !important;
+    }
+
+    [data-testid="stLinkButton"] a:hover {
+        background: #9565f5 !important;
+        border-color: #9565f5 !important;
+    }
+
     [data-testid="stMetric"] {
         background: #1b1a19;
         border: 1px solid var(--vantage-border);
@@ -593,9 +613,7 @@ if st.query_params.get("page") == "upgrade":
 
         if not checkout_url:
             try:
-                with st.spinner("Preparing secure Stripe Checkout..."):
-                    checkout_url = create_checkout_session(google_user_id)
-
+                checkout_url = create_checkout_session(google_user_id)
                 st.session_state["receipt_checkout_url"] = checkout_url
                 st.session_state["receipt_checkout_user"] = google_user_id
 
@@ -618,7 +636,6 @@ if st.query_params.get("page") == "upgrade":
         st.query_params.clear()
         st.session_state.pop("receipt_checkout_url", None)
         st.session_state.pop("receipt_checkout_user", None)
-        st.rerun()
 
     st.stop()
 
@@ -626,7 +643,6 @@ if st.query_params.get("page") == "upgrade":
 with st.sidebar:
     if st.button("✦ Explore Receipt & Invoice Pro", use_container_width=True):
         st.query_params["page"] = "upgrade"
-        st.rerun()
 
     st.divider()
 
@@ -694,7 +710,6 @@ if st.button(
     use_container_width=True
 ):
     st.query_params["page"] = "upgrade"
-    st.rerun()
 
 
 if not is_authenticated and not is_vip:
